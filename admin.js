@@ -26,6 +26,7 @@ let settings = { pixKey: '', pixName: '', pixCity: '', prices: {} };
 let search = '';
 let statusFilter = 'todos';
 let stopClients = null;
+let feedback = [], stopFeedback = null, feedbackTab = 'abertas'; // Mensagens de Ajuda & suporte e Sugestões do organizador
 let toastTimer;
 
 function notify(message) { const t = $('#toast'); t.textContent = message; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
@@ -108,10 +109,43 @@ function render() {
   $('#page-content').querySelectorAll('[data-open]').forEach(el => el.addEventListener('click', e => { e.stopPropagation(); openDetail(el.dataset.open); }));
 }
 
+/* ---------- Mensagens: Ajuda & suporte e Sugestões enviadas pelos casais ---------- */
+function updateFeedbackBadge() {
+  const open = feedback.filter(f => f.status !== 'resolvido').length, badge = $('#feedback-count');
+  if (badge) { badge.textContent = open; badge.hidden = !open; }
+}
+function openFeedback() {
+  const list = feedback.filter(f => (feedbackTab === 'abertas' ? f.status !== 'resolvido' : f.status === 'resolvido'));
+  const when = f => (f.createdAt?.toDate ? f.createdAt.toDate().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+  const wa = contact => { const d = String(contact || '').replace(/\D/g, ''); return d.length >= 10 ? `https://wa.me/${d.startsWith('55') ? d : `55${d}`}` : ''; };
+  const card = f => `<article class="feedback-card ${f.status === 'resolvido' ? 'is-done' : ''}">
+    <header><span class="feedback-type type-${f.type === 'sugestao' ? 'sugestao' : 'suporte'}">${f.type === 'sugestao' ? 'Sugestão' : 'Suporte'}</span><strong>${esc(f.subject || '')}</strong><small>${esc(when(f))}</small></header>
+    <p class="feedback-message">${esc(f.message || '')}</p>
+    <p class="feedback-from">${esc(f.couple || 'Casal sem nome')} · ${esc(String(f.email || '').replace(/@acesso\.entrenos\.app$/, ''))}${f.contact ? ` · WhatsApp ${esc(f.contact)}` : ''}</p>
+    <div class="feedback-buttons">${wa(f.contact) ? `<a class="button button-secondary button-sm" href="${wa(f.contact)}" target="_blank" rel="noopener">Responder no WhatsApp</a>` : ''}<button type="button" class="button button-secondary button-sm" data-fb-status="${esc(f.id)}">${f.status === 'resolvido' ? 'Reabrir' : 'Marcar como resolvida'}</button><button type="button" class="button button-secondary button-sm" data-fb-delete="${esc(f.id)}">Excluir</button></div>
+  </article>`;
+  const modal = openModal(`${modalHead('MENSAGENS', 'Ajuda, suporte e sugestões')}
+    <div class="custom-tabs" role="tablist"><button type="button" role="tab" data-fb-tab="abertas" aria-selected="${feedbackTab === 'abertas'}">Abertas (${feedback.filter(f => f.status !== 'resolvido').length})</button><button type="button" role="tab" data-fb-tab="resolvidas" aria-selected="${feedbackTab === 'resolvidas'}">Resolvidas (${feedback.filter(f => f.status === 'resolvido').length})</button></div>
+    <div class="feedback-list">${list.length ? list.map(card).join('') : `<p class="muted-cell">${feedbackTab === 'abertas' ? 'Nenhuma mensagem aberta. Tudo em dia ♡' : 'Nenhuma mensagem resolvida ainda.'}</p>`}</div>`);
+  modal.dataset.view = 'feedback';
+  modal.querySelectorAll('[data-fb-tab]').forEach(b => b.addEventListener('click', () => { feedbackTab = b.dataset.fbTab; openFeedback(); }));
+  modal.querySelectorAll('[data-fb-status]').forEach(b => b.addEventListener('click', async () => {
+    const item = feedback.find(f => f.id === b.dataset.fbStatus); if (!item) return;
+    try { await setDoc(doc(db, 'feedback', item.id), { status: item.status === 'resolvido' ? 'novo' : 'resolvido' }, { merge: true }); }
+    catch (e) { console.error(e); notify('Não foi possível atualizar. Confira as regras do Firestore.'); }
+  }));
+  modal.querySelectorAll('[data-fb-delete]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('Excluir esta mensagem?')) return;
+    try { await deleteDoc(doc(db, 'feedback', b.dataset.fbDelete)); notify('Mensagem excluída.'); }
+    catch (e) { console.error(e); notify('Não foi possível excluir.'); }
+  }));
+}
+
 /* ---------- Modal helpers ---------- */
 function openModal(html) {
   $('#admin-modal-body').innerHTML = html;
   const modal = $('#admin-modal');
+  modal.dataset.view = '';
   if (!modal.open) modal.showModal();
   modal.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', () => modal.close()));
   return modal;
@@ -600,10 +634,11 @@ $('#auth-form').addEventListener('submit', async event => {
 });
 $('#sign-out').addEventListener('click', () => signOut(auth));
 $('#open-settings').addEventListener('click', openSettings);
+$('#open-feedback').addEventListener('click', openFeedback);
 $('#open-templates').addEventListener('click', () => openTemplates());
 
 onAuthStateChanged(auth, async user => {
-  stopClients?.(); stopClients = null;
+  stopClients?.(); stopClients = null; stopFeedback?.(); stopFeedback = null;
   if (!user || !isAdmin(user)) {
     $('#app-shell').hidden = true; $('#auth-panel').hidden = false;
     if (user) { $('#auth-error').textContent = 'Esta conta não tem acesso ao painel administrativo.'; await signOut(auth); }
@@ -615,6 +650,11 @@ onAuthStateChanged(auth, async user => {
     const saved = await getDoc(doc(db, 'settings', 'main'));
     if (saved.exists()) settings = { ...settings, ...saved.data() };
   } catch (e) { console.error(e); }
+  stopFeedback = onSnapshot(query(collection(db, 'feedback'), orderBy('createdAt', 'desc')), snap => {
+    feedback = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    updateFeedbackBadge();
+    if ($('#admin-modal').open && $('#admin-modal').dataset.view === 'feedback') openFeedback(); // atualiza a lista aberta
+  }, error => console.error('Mensagens indisponíveis (publique as regras de firestore.rules):', error));
   stopClients = onSnapshot(query(collection(db, 'clients'), orderBy('createdAt', 'desc')), snap => {
     clients = snap.docs.map(d => ({ ...d.data(), uid: d.id }));
     render();

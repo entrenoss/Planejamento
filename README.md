@@ -33,14 +33,17 @@ No painel, abra o cliente → **Fotos e textos**:
 
 Os alertas e o checklist ficam em `lib/planner.js` e só usam os dados do planejamento. A conversa usa IA (Gemini pelo Firebase AI Logic, em `lib/ai.js`), sem servidor próprio: a cada pergunta vai um resumo do planejamento (sem telefones nem e-mails) e a resposta aparece enquanto é escrita. Se a IA falhar (sem internet, cota esgotada, App Check), a resposta sai da versão básica abaixo. Os modelos ficam em `AI_MODELS`, em `lib/ai.js`: se o primeiro estiver sobrecarregado, tenta o próximo.
 
+- **Ações pela conversa**: a IA pode deixar prontas ações com `[[acao:tipo|campo=valor]]` (tarefa, gasto, fornecedor, convidado, concluir tarefa e anotação). Elas aparecem como botões na resposta e só entram no planejamento quando o casal toca em confirmar (`applyAiAction`, em `app.js`).
+- **Memória**: o que o casal conta ("já fechei o fotógrafo") fica salvo em `assistantMemory`, no planejamento, e vai junto em cada pergunta para ela não repetir sugestões. Com `[[lembrar:texto|etapa=CHAVE]]`, a etapa do checklist conta como resolvida e sai dos avisos (a versão básica faz o mesmo quando entende "já fechei"). O casal revê e apaga em "O que ela já sabe".
+
 - **Nosso casamento**: data, convidados previstos, orçamento máximo, estilo e tipo de cerimônia (em "Detalhes do casamento"). Gera o orçamento por convidado e a divisão sugerida por categoria (`BUDGET_SPLIT`).
 - **Fornecedores**: orçamentos com preço, desconto, taxas, itens inclusos e condições, comparados lado a lado por categoria. "Contratar" cria o gasto no financeiro com entrada e parcelas.
 - **Parcelas**: cada gasto pode ter parcelas com vencimento; marcar como paga atualiza o valor pago.
 - **Checklist do casamento**: etapas por prazo (12 meses antes até a semana do casamento), ajustadas pelo estilo, tipo de cerimônia e número de convidados. Contratações ficam resolvidas sozinhas quando há fornecedor contratado ou gasto na categoria.
 - **Tarefas por pessoa**: no Cronograma, a aba "Por pessoa" junta as tarefas de cada responsável com o prazo (atrasada, vence hoje, vence amanhã, faltam X dias). O menu mostra quantas estão atrasadas ou vencem em até 3 dias. "Na agenda" gera um arquivo `.ics` com as tarefas daquela pessoa e alarmes de 1 dia antes e no dia, para a agenda do celular avisar mesmo com o site fechado (sem servidor).
 - **Convidados**: família, restrições alimentares, mesas (arrastar para a mesa), confirmações do site de casamento trazidas para a lista e exportação para o buffet (PDF) e planilha (CSV).
-- **Dia do casamento**: linha do tempo do dia (cerimonial, chegada dos fornecedores, tarefas e endereços), contatos de emergência, endereços, plano B, kit de emergência e roteiro por pessoa (WhatsApp ou PDF).
-- **Lua de mel**: destinos, comparação de hospedagens e passagens, reservas com anexos, roteiro por dia, malas e documentos, "Nossa viagem dos sonhos" e quanto falta economizar.
+- **Cerimônia do casamento** (aba Roteiro do dia e aba Cerimonial, que antes eram páginas separadas): linha do tempo do dia (cerimonial, chegada dos fornecedores, tarefas e endereços), contatos de emergência, endereços, plano B, kit de emergência e roteiro por pessoa (WhatsApp ou PDF).
+- **Lua de mel**: destinos, comparação de hospedagens e passagens, reservas com anexos, roteiro por dia, malas e documentos e quanto falta economizar.
 - **Inspirações**: murais com fotos, links e paleta de cores para cada parte do casamento.
 - **Documentos**: documentos essenciais (checklist), pastas próprias e todos os arquivos e links anexados em qualquer parte do planejamento.
 - **Acesso do casal**: no painel admin, "Criar acesso do parceiro(a)" cria um segundo login. A conta dele tem `plannerUid` em `accounts` apontando para o planejamento do dono, e os dois editam o mesmo planejamento em tempo real.

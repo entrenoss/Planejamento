@@ -34,6 +34,22 @@ service cloud.firestore {
       match /anexos/{fileId} { allow read, write: if canPlan(uid); }
     }
 
+    // Ajuda & suporte e Sugestões do organizador: quem está logado só cria; o administrador lê, marca como resolvido e apaga.
+    match /feedback/{id} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['type', 'subject', 'message', 'contact', 'uid', 'email', 'couple', 'createdAt', 'status'])
+        && request.resource.data.type in ['suporte', 'sugestao']
+        && request.resource.data.uid == request.auth.uid
+        && shortText(request.resource.data.subject, 0, 80)
+        && shortText(request.resource.data.message, 3, 2000)
+        && shortText(request.resource.data.contact, 0, 40)
+        && shortText(request.resource.data.email, 0, 120)
+        && shortText(request.resource.data.couple, 0, 120)
+        && request.resource.data.status == 'novo'
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if isAdmin();
+    }
+
     // Dados públicos usados pelo convite, lista de presentes e site de casamento.
     match /sites/{slug} {
       allow read: if true;

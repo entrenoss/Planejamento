@@ -1,7 +1,7 @@
 import { signInWithEmailAndPassword, signOut, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
-import { doc, getDoc, getDocs, setDoc, deleteDoc, collection, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
+import { doc, getDoc, getDocs, setDoc, deleteDoc, addDoc, collection, onSnapshot, serverTimestamp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
 import { auth, db, isAdmin, loginToEmail } from './lib/firebase.js';
-import { WEDDING_STYLES, CEREMONY_TYPES, VENDOR_STATUSES, BUDGET_SPLIT, checklist, alerts, answer, QUESTIONS, vendorFinal } from './lib/planner.js';
+import { WEDDING_STYLES, CEREMONY_TYPES, VENDOR_STATUSES, BUDGET_SPLIT, checklist, alerts, answer, QUESTIONS, vendorFinal, GIFT, giftPart, ownPart, ownPaidOf, ownDueOf, giftLeftOf } from './lib/planner.js';
 import { askAI, parseAI } from './lib/ai.js';
 
 let activeUser = null;
@@ -11,7 +11,7 @@ let siteRsvps = null;
 let stopRealtime = null;
 let saveQueue = Promise.resolve();
 const STORAGE_KEY = 'entre-nos-casamento-v1';
-const navLabels = { documentos: 'Documentos', inspiracoes: 'Inspirações', diad: 'Dia do casamento', luademel: 'Lua de mel', inicio: 'Visão geral', assistente: 'Cerimonialista virtual', convidados: 'Convidados', financeiro: 'Financeiro', fornecedores: 'Fornecedores', cerimonia: 'Cerimônia & músicas', cerimonial: 'Cerimonial do casamento', checklist: 'O que levar', cronograma: 'Cronograma', anotacoes: 'Anotações' };
+const navLabels = { documentos: 'Documentos', inspiracoes: 'Inspirações', diad: 'Cerimônia do casamento', luademel: 'Lua de mel', inicio: 'Visão geral', assistente: 'Cerimonialista virtual', convidados: 'Convidados', financeiro: 'Financeiro', fornecedores: 'Fornecedores', cerimonia: 'Cerimônia & músicas', cerimonial: 'Cerimonial', checklist: 'O que levar', cronograma: 'Cronograma', anotacoes: 'Anotações', ajuda: 'Ajuda & suporte', sugestoes: 'Sugestões' };
 const expenseCategories = ['Comidas & Buffet', 'Decoração & Cenografia', 'Local / Espaço / Sítio', 'Trajes & Beleza', 'Audiovisual', 'Banda & DJ', 'Outros'];
 const renamedCategories = { 'Itens Avulsos & Lembrancinhas': 'Outros' };
 const guestGroups = ['Família Noiva', 'Família Noivo', 'Padrinhos', 'Amigos'];
@@ -20,7 +20,8 @@ const dietaryOptions = ['Vegetariano', 'Vegano', 'Sem glúten', 'Sem lactose', '
 const bookingTypes = ['Hospedagem', 'Passagem', 'Passeio', 'Transporte', 'Seguro viagem', 'Outro'];
 const bookingStatuses = ['Opção', 'Reservado', 'Pago', 'Cancelado'];
 const packingCategories = ['Documentos', 'Roupas', 'Higiene', 'Eletrônicos', 'Saúde', 'Outros'];
-const docCategories = ['Contratos', 'Propostas', 'Comprovantes e recibos', 'Notas fiscais', 'Documentos da cerimônia', 'Outros'];
+const docCategories = ['Contratos', 'Documentos pessoais'];
+const CONTRACT_CATEGORIES = ['Contratos', 'Propostas']; // categorias antigas que contam como contrato
 const paletteDefaults = ['#f4efe6', '#e8d5b5', '#c9a27a', '#7a8a5c'];
 const expenseStatuses = ['Pendente', 'Pago Pix', 'Cartão', 'Boleto', 'Presente Ganho'];
 // Cartão alimentação: forma de pagamento extra, liberada só para as contas listadas aqui.
@@ -28,7 +29,7 @@ const FOOD_CARD = 'Cartão alimentação', FOOD_CARD_EMAILS = ['pedrocavalcant15
 const hasFoodCard = () => FOOD_CARD_EMAILS.includes((activeUser?.email || '').toLowerCase());
 const expenseStatusList = () => (hasFoodCard() ? [...expenseStatuses.slice(0, 3), FOOD_CARD, ...expenseStatuses.slice(3)] : expenseStatuses);
 const checklistCategories = ['Descartáveis & Limpeza', 'Alimentos & Bebidas', 'Utensílios & Cozinha', 'Eletroportáteis & Ferramentas', 'Itens Pessoais & Documentos'];
-const checklistStatuses = ['Pendente', 'Comprado', 'No Carro', 'No Local'];
+const checklistStatuses = ['Pendente', 'Comprado']; // "No carro" e "No local" antigos viram Comprado (normalizeData)
 const taskStatuses = ['A Fazer', 'Em Andamento', 'Concluído'];
 const taskPriorities = ['Alta', 'Média', 'Baixa'];
 // Tarefas antigas usavam dias da semana do casamento; viram datas reais.
@@ -84,7 +85,7 @@ const defaultData = {
     { id: 's1', name: 'Papel toalha e guardanapos', category: 'Descartáveis & Limpeza', status: 'Pendente', quantity: '4 rolos + 200 un.' },
     { id: 's2', name: 'Sacos de lixo reforçados', category: 'Descartáveis & Limpeza', status: 'Comprado', quantity: '2 pacotes' },
     { id: 's3', name: 'Copos e pratos descartáveis', category: 'Descartáveis & Limpeza', status: 'Pendente', quantity: '120 unidades' },
-    { id: 's4', name: 'Café, açúcar e temperos', category: 'Alimentos & Bebidas', status: 'No Carro', quantity: '1 de cada' },
+    { id: 's4', name: 'Café, açúcar e temperos', category: 'Alimentos & Bebidas', status: 'Comprado', quantity: '1 de cada' },
     { id: 's5', name: 'Água mineral', category: 'Alimentos & Bebidas', status: 'Pendente', quantity: '10 garrafões' },
     { id: 's6', name: 'Facas, tábuas e travessas', category: 'Utensílios & Cozinha', status: 'Pendente', quantity: 'Conferir cozinha' },
     { id: 's7', name: 'Conchas e espetos', category: 'Utensílios & Cozinha', status: 'Comprado', quantity: '1 conjunto' },
@@ -105,6 +106,8 @@ const defaultData = {
     { id: 't10', title: 'Cerimônia', day: 'Sábado / Dia D', time: '11:30', description: 'Respirar fundo e aproveitar cada segundo ♡', status: 'A Fazer' },
   ],
   notes: [],
+  noteFolders: [], // pastas criadas nas Anotações (a pasta padrão "Notas" não entra aqui)
+  assistantMemory: [], // o que o casal contou à cerimonialista virtual: { id, text, date }
   customCategories: [],
   vendors: [],
   tables: [],
@@ -151,6 +154,7 @@ let showDiscarded = false;
 let vendorTab = 'Todos';
 let askThread = [], askMemory = {}, aiWarned = false, askBusy = false; // conversa com a cerimonialista virtual (só nesta sessão)
 let dayTrack = 'Tudo';
+let dayTab = 'roteiro'; // Cerimônia do casamento: 'roteiro' (roteiro do dia) ou 'cerimonial'
 const contractStatuses = ['Sem contrato', 'Enviado para assinatura', 'Assinado'];
 const tracks = ['Geral', 'Noiva', 'Noivo'];
 const people = g => 1 + Number(g.companions || 0) + Number(g.children || 0);
@@ -169,6 +173,9 @@ const icons = {
   clip: '<path d="m20.5 11.5-8.4 8.4a5 5 0 0 1-7.1-7.1l8.4-8.4a3.3 3.3 0 0 1 4.7 4.7l-8.4 8.4a1.7 1.7 0 0 1-2.4-2.4l7.7-7.7"/>',
   link: '<path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  folderPlus: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/>',
+  compose: '<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z"/>',
   edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
@@ -191,13 +198,21 @@ const money = n => Number(n || 0).toLocaleString('pt-BR', { style: 'currency', c
 const uid = prefix => `${prefix}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 const totalGuests = () => data.guests.reduce((n, g) => n + 1 + Number(g.companions || 0) + Number(g.children || 0), 0);
 const confirmedGuests = () => data.guests.filter(g => g.status === 'Confirmado').reduce((n, g) => n + 1 + Number(g.companions || 0) + Number(g.children || 0), 0);
-const isGift = e => e.status === 'Presente Ganho';
-const dueOf = e => (isGift(e) ? 0 : Math.max(0, Number(e.planned || 0) - Number(e.paid || 0)));
-const spent = () => data.expenses.reduce((n, e) => n + (isGift(e) ? 0 : Number(e.paid || 0)), 0);
-const gifted = () => data.expenses.filter(isGift).reduce((n, e) => n + Number(e.planned || 0), 0);
+// Presente pode ser o gasto inteiro ou só uma parte (lib/planner.js: giftPart / ownPart).
+const isGift = e => giftPart(e) > 0 && ownPart(e) === 0; // gasto 100% presente
+const dueOf = ownDueOf; // o que falta o casal pagar (sem a parte de presente)
+const spent = () => data.expenses.reduce((n, e) => n + ownPaidOf(e), 0);
+const gifted = () => data.expenses.reduce((n, e) => n + giftPart(e), 0);
 const due = () => data.expenses.reduce((n, e) => n + dueOf(e), 0);
 // Presentes não entram no saldo do casal, mas acompanhamos quanto ainda falta quem deu pagar.
-const giftDueOf = e => (isGift(e) ? Math.max(0, Number(e.planned || 0) - Number(e.paid || 0)) : 0);
+// Pagamento dividido: e.payments = [{ id, method, amount, paid }]. Com linhas, o valor pago é a soma das linhas pagas.
+// Presente Ganho continua valendo para o gasto inteiro (não entra nas linhas).
+const payMethods = () => expenseStatusList().filter(m => m !== 'Pendente'); // inclui Presente Ganho: presente de só uma parte
+const payLabel = m => (m === 'Pago Pix' ? 'Pix' : m === GIFT ? 'Presente' : m);
+const hasSplit = e => Array.isArray(e.payments) && e.payments.length > 0;
+const foodPlannedOf = e => (hasSplit(e) ? e.payments.filter(p => p.method === FOOD_CARD).reduce((n, p) => n + Number(p.amount || 0), 0) : e.status === FOOD_CARD ? Number(e.planned || 0) : 0);
+const foodLeftOf = e => (hasSplit(e) ? e.payments.filter(p => p.method === FOOD_CARD && !p.paid).reduce((n, p) => n + Number(p.amount || 0), 0) : e.status === FOOD_CARD ? dueOf(e) : 0);
+const giftDueOf = giftLeftOf; // o que quem deu o presente ainda vai pagar
 const giftDue = () => data.expenses.reduce((n, e) => n + giftDueOf(e), 0);
 const allExpenseCategories = () => [...new Set([...expenseCategories, ...(data.customCategories || []), ...data.expenses.map(e => e.category).filter(Boolean)])];
 const planned = () => data.expenses.reduce((n, e) => n + Number(e.planned || 0), 0);
@@ -205,7 +220,7 @@ const progress = () => Math.round((data.tasks.filter(t => t.status === 'Concluí
 const badge = (text, cls = text.toLowerCase().replaceAll(' ', '-')) => `<span class="badge badge-${esc(cls)}">${esc(text)}</span>`;
 const empty = message => {
   const actions = { convidados: ['add-guest', 'Adicionar convidado'], financeiro: ['add-expense', 'Adicionar gasto'], cerimonia: ['add-ceremony', 'Adicionar etapa'], cerimonial: ['add-ceremonial', 'Adicionar horário'], checklist: ['add-supply', 'Adicionar item'], cronograma: ['add-task', 'Adicionar tarefa'] };
-  const action = actions[currentPage];
+  const action = actions[currentPage === 'diad' && dayTab === 'cerimonial' ? 'cerimonial' : currentPage];
   return `<div class="empty-state"><span class="empty-mark" aria-hidden="true">♡</span><span>${esc(message)}</span>${action ? `<button class="button button-secondary" data-action="${action[0]}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>${action[1]}</button>` : ''}</div>`;
 };
 function save(message = '', animate = true) {
@@ -240,11 +255,11 @@ function updateCountdown() {
   [['days', state.days], ['hours', String(state.hours).padStart(2, '0')], ['minutes', String(state.minutes).padStart(2, '0')], ['seconds', String(state.seconds).padStart(2, '0')]].forEach(([unit, value]) => { const el = timer.querySelector(`[data-count="${unit}"]`); if (el && el.textContent !== String(value)) { el.textContent = value; el.classList.remove('count-tick'); void el.offsetWidth; el.classList.add('count-tick'); } });
 }
 function dateLabel(value, options = { day: 'numeric', month: 'long', year: 'numeric' }) { if (!value) return 'Defina a data'; return new Date(`${value}T12:00:00`).toLocaleDateString('pt-BR', options); }
-function setPage(page) { currentPage = page; animateNextRender = true; $('.nav-item.active')?.classList.remove('active'); $(`.nav-item[data-page="${page}"]`)?.classList.add('active'); document.title = `${navLabels[page]} — Entre Nós`; $('#sidebar').classList.remove('open'); render(); }
+function setPage(page) { if (page === 'cerimonial') { dayTab = 'cerimonial'; page = 'diad'; } currentPage = page; animateNextRender = true; $('.nav-item.active')?.classList.remove('active'); $(`.nav-item[data-page="${page}"]`)?.classList.add('active'); document.title = `${navLabels[page]} — Entre Nós`; $('#sidebar').classList.remove('open'); render(); }
 function render() {
   const content = $('#page-content');
-  updateTopbarStatus();
-  content.innerHTML = ({ inicio: renderDashboard, assistente: renderAssistant, convidados: renderGuests, financeiro: renderFinance, fornecedores: renderVendors, diad: renderDayD, luademel: renderHoneymoon, documentos: renderDocuments, inspiracoes: renderInspirations, cerimonia: renderCeremony, cerimonial: renderCeremonial, checklist: renderChecklist, cronograma: renderTimeline, anotacoes: renderNotes })[currentPage]();
+  updateTopbarStatus(); updateQuickAdd();
+  content.innerHTML = ({ inicio: renderDashboard, assistente: renderAssistant, convidados: renderGuests, financeiro: renderFinance, fornecedores: renderVendors, diad: renderDayD, luademel: renderHoneymoon, documentos: renderDocuments, inspiracoes: renderInspirations, cerimonia: renderCeremony, cerimonial: renderCeremonial, checklist: renderChecklist, cronograma: renderTimeline, anotacoes: renderNotes, ajuda: renderHelp, sugestoes: renderSuggestions })[currentPage]();
   content.classList.toggle('page-enter', animateNextRender);
   if (animateNextRender) setTimeout(() => content.classList.remove('page-enter'), 900);
   animateNextRender = false;
@@ -254,7 +269,62 @@ function render() {
       if (!cell.hasAttribute('colspan') && labels[index] !== undefined) cell.dataset.label = labels[index];
     }));
   });
-  bindPageEvents(); updateProgress(); updateNavBadges();
+  bindPageEvents(); bindNotes(content); bindInspirations(content); bindFeedback(content); updateProgress(); updateNavBadges();
+}
+// Ações propostas pela IA ([[acao:...]]): o casal confirma com um toque e o item entra no organizador.
+const aiNumber = value => { let s = String(value ?? '').replace(/[^\d,.-]/g, ''); if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); return Math.max(0, Number(s) || 0); };
+const aiDate = value => (/^\d{4}-\d{2}-\d{2}$/.test(value || '') ? value : '');
+const aiTime = value => (/^\d{1,2}:\d{2}$/.test(value || '') ? value.padStart(5, '0') : '');
+const aiPick = (value, list, fallback) => list.find(x => normalizeKey(x) === normalizeKey(value || '')) || fallback;
+const findVendor = name => data.vendors.find(v => normalizeKey(v.name) === normalizeKey(name || ''));
+const findOpenTask = title => { const key = normalizeKey(title || ''), open = data.tasks.filter(t => t.status !== 'Concluído'); return key ? open.find(t => normalizeKey(t.title) === key) || open.find(t => normalizeKey(t.title).includes(key) || key.includes(normalizeKey(t.title))) : null; };
+// Registro em branco com os mesmos valores padrão do formulário de cadastro.
+function blankRecord(kind) {
+  const form = new DOMParser().parseFromString(`<form>${recordForm(kind)}</form>`, 'text/html');
+  const out = {}; form.querySelectorAll('[name]').forEach(el => { out[el.name] = el.type === 'checkbox' ? el.checked : el.value; });
+  for (const k of ['companions', 'children', 'planned', 'paid', 'price', 'discount', 'fees', 'seats', 'estimate', 'overtime']) if (out[k] !== undefined) out[k] = Number(out[k] || 0);
+  return out;
+}
+function describeAiAction({ type, fields: f }) {
+  const when = [f.data && aiDate(f.data) ? shortDate(f.data) : '', aiTime(f.hora)].filter(Boolean).join(', ');
+  if (type === 'tarefa') return f.titulo ? { verb: 'Adicionar', label: `Tarefa: ${f.titulo}${when ? ` · ${when}` : ''}${f.responsavel ? ` · ${f.responsavel}` : ''}` } : { label: 'Tarefa sem título', error: 'Faltou o título' };
+  if (type === 'gasto') return f.descricao ? { verb: 'Adicionar', label: `Gasto: ${f.descricao} · ${aiPick(f.categoria, allExpenseCategories(), 'Outros')}${aiNumber(f.valor) ? ` · ${money(aiNumber(f.valor))}` : ''}` } : { label: 'Gasto sem descrição', error: 'Faltou a descrição' };
+  if (type === 'fornecedor') { if (!f.nome) return { label: 'Fornecedor sem nome', error: 'Faltou o nome' }; const v = findVendor(f.nome), status = aiPick(f.status, VENDOR_STATUSES, v ? v.status : 'Pesquisando'); return v ? { verb: 'Atualizar', label: `Fornecedor: ${v.name} → ${status}` } : { verb: 'Adicionar', label: `Fornecedor: ${f.nome} · ${aiPick(f.categoria, allExpenseCategories(), 'Outros')} · ${status}` }; }
+  if (type === 'convidado') return f.nome ? { verb: 'Adicionar', label: `Convidado: ${f.nome}${aiNumber(f.acompanhantes) ? ` +${aiNumber(f.acompanhantes)}` : ''}${aiNumber(f.criancas) ? ` · ${aiNumber(f.criancas)} criança(s)` : ''}` } : { label: 'Convidado sem nome', error: 'Faltou o nome' };
+  if (type === 'concluir') { const t = findOpenTask(f.tarefa); return t ? { verb: 'Concluir', label: `Concluir tarefa: ${t.title}` } : { label: `Concluir tarefa: ${f.tarefa || '—'}`, error: 'Tarefa não encontrada' }; }
+  if (type === 'anotacao') return f.titulo ? { verb: 'Salvar', label: `Anotação: ${f.titulo}` } : { label: 'Anotação sem título', error: 'Faltou o título' };
+  return { label: type, error: 'Ação desconhecida' };
+}
+// Aplica a ação no planejamento e devolve o texto que aparece no lugar do botão.
+function applyAiAction({ type, fields: f }) {
+  if (type === 'tarefa') { const responsible = (f.responsavel || '').trim(); data.tasks.push({ ...blankRecord('task'), id: uid('t'), title: f.titulo, date: aiDate(f.data), time: aiTime(f.hora), priority: aiPick(f.prioridade, taskPriorities, 'Média'), status: 'A Fazer', responsible, responsiblePhone: knownPeople().get(responsible) || '', description: '' }); return 'Tarefa adicionada ✓'; }
+  if (type === 'gasto') { data.expenses.push({ ...blankRecord('expense'), id: uid('e'), description: f.descricao, category: aiPick(f.categoria, allExpenseCategories(), 'Outros'), supplier: f.fornecedor || '', planned: aiNumber(f.valor), paid: aiNumber(f.pago), status: aiPick(f.status, expenseStatusList(), 'Pendente'), notes: '' }); return 'Gasto adicionado ✓'; }
+  if (type === 'fornecedor') {
+    const v = findVendor(f.nome), status = aiPick(f.status, VENDOR_STATUSES, v ? v.status : 'Pesquisando');
+    if (v) { v.status = status; if (aiNumber(f.valor) && !Number(v.price)) v.price = aiNumber(f.valor); return 'Fornecedor atualizado ✓'; }
+    data.vendors.push({ ...blankRecord('vendor'), id: uid('v'), name: f.nome, category: aiPick(f.categoria, allExpenseCategories(), 'Outros'), status, price: aiNumber(f.valor) }); return 'Fornecedor adicionado ✓';
+  }
+  if (type === 'convidado') { data.guests.push({ ...blankRecord('guest'), id: uid('g'), name: f.nome, group: f.grupo || guestGroups[0], companions: aiNumber(f.acompanhantes), children: aiNumber(f.criancas), status: aiPick(f.status, guestStatuses, 'Pendente') }); return 'Convidado adicionado ✓'; }
+  if (type === 'concluir') { const t = findOpenTask(f.tarefa); if (!t) return ''; t.status = 'Concluído'; return 'Tarefa concluída ✓'; }
+  if (type === 'anotacao') { data.notes.push({ id: uid('n'), folder: ensureNoteFolder(), title: f.titulo, content: (f.texto || '').split(/\n+/).filter(Boolean).map(p => `<p>${esc(p)}</p>`).join(''), updatedAt: new Date().toISOString() }); return 'Anotação salva ✓'; }
+  return '';
+}
+// Memória da cerimonialista: o que o casal contou fica salvo no planejamento e vai junto em cada pergunta.
+// list: [{ text, step }] — step é a chave da etapa do checklist que o casal já resolveu (some dos avisos).
+function rememberAi(list = []) {
+  const have = new Set(data.assistantMemory.map(m => normalizeKey(m.text))), steps = new Set(data.assistantMemory.map(m => m.step).filter(Boolean));
+  const fresh = list.filter(r => r?.text && !have.has(normalizeKey(r.text)) && !(r.step && steps.has(r.step)));
+  if (!fresh.length) return;
+  fresh.forEach(r => data.assistantMemory.push({ id: uid('m'), text: r.text.slice(0, 240), step: r.step || '', date: todayIso() }));
+  data.assistantMemory = data.assistantMemory.slice(-80);
+  save('', false);
+}
+function openAiMemory() {
+  const list = data.assistantMemory;
+  openModal('O que a cerimonialista já sabe', list.length ? `<p class="confirm-copy">Ela usa estas informações para não repetir sugestões. Desmarque o que não vale mais e salve.</p><div class="memory-list" style="grid-column:1/-1">${list.map(m => `<label class="memory-row"><input type="checkbox" class="task-check" name="keep-${m.id}" checked><span>${esc(m.text)}<small>${shortDate(m.date)}</small></span></label>`).join('')}</div>` : '<p class="confirm-copy">Ainda não anotei nada. Conte como estão as coisas ("já fechei o fotógrafo", "decidimos não ter banda") e eu guardo aqui.</p>', values => {
+    data.assistantMemory = list.filter(m => values[`keep-${m.id}`]);
+    save('Memória da cerimonialista atualizada.', false); render();
+  });
 }
 // Ações das respostas: copiar a mensagem pronta ou levar o cronograma modelo para o Cerimonial.
 function askAction(action, button) {
@@ -271,8 +341,8 @@ function askAction(action, button) {
 }
 function askThreadHtml() {
   const chips = askChips;
-  const hello = `<div class="ask-msg is-bot"><p>Oi! ♡ Sou a sua cerimonialista virtual. Me conte em que pé está cada coisa ("tô olhando o fotógrafo", "já fechei o buffet") ou pergunte o que quiser: fornecedores, contrato, cronograma do dia, cortejo, convites, votos...</p>${askThread.length ? '' : chips(QUESTIONS)}</div>`;
-  return hello + askThread.map((m, i) => `<div class="ask-msg is-me">${esc(m.question)}</div>${m.reply?.ai ? aiReplyHtml(m.reply, i) : m.reply ? `<div class="ask-msg is-bot"><h3>${esc(m.reply.title)}</h3>${m.reply.intro ? `<p>${esc(m.reply.intro)}</p>` : ''}${m.reply.lines.length ? (m.reply.lines.every(l => /^\d+\. /.test(l)) ? `<ol>${m.reply.lines.map(l => `<li>${esc(l.replace(/^\d+\. /, ''))}</li>`).join('')}</ol>` : `<ul>${m.reply.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`) : ''}${m.reply.action ? `<button type="button" class="button button-secondary button-sm ask-action" data-ask-action="${i}">${icon(m.reply.action.type === 'copy' ? 'note' : 'calendar')}${esc(m.reply.action.label)}</button>` : ''}${m.reply.go?.page ? `<button type="button" class="text-button" data-ask-go="${esc(m.reply.go.page)}">${esc(m.reply.go.label || 'Abrir')} → ${esc(navLabels[m.reply.go.page] || '')}</button>` : ''}${i === askThread.length - 1 && m.reply.follow?.length ? chips(m.reply.follow) : ''}</div>` : '<div class="ask-msg is-bot is-typing" aria-label="Digitando"><i></i><i></i><i></i></div>'}`).join('');
+  const hello = `<div class="ask-msg is-bot"><p>Oi! Me conta como está o andamento do casamento.</p>${askThread.length ? '' : chips(QUESTIONS)}</div>`;
+  return hello + askThread.map((m, i) => `<div class="ask-msg is-me">${esc(m.question)}</div>${m.reply?.ai ? aiReplyHtml(m.reply, i) : m.reply ? `<div class="ask-msg is-bot"><h3>${esc(m.reply.title)}</h3>${m.reply.intro ? `<p>${esc(m.reply.intro)}</p>` : ''}${m.reply.lines.length ? (m.reply.lines.every(l => /^\d+\. /.test(l)) ? `<ol>${m.reply.lines.map(l => `<li>${esc(l.replace(/^\d+\. /, ''))}</li>`).join('')}</ol>` : `<ul>${m.reply.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>`) : ''}${m.reply.action ? `<button type="button" class="button button-secondary button-sm ask-action" data-ask-action="${i}">${icon(m.reply.action.type === 'copy' ? 'note' : 'calendar')}${esc(m.reply.action.label)}</button>` : ''}${m.reply.remember?.length ? `<p class="ask-memory">${icon('note')}Anotei: ${esc(m.reply.remember.map(r => r.text).join(' · '))}</p>` : ''}${m.reply.go?.page ? `<button type="button" class="text-button" data-ask-go="${esc(m.reply.go.page)}">${esc(m.reply.go.label || 'Abrir')} → ${esc(navLabels[m.reply.go.page] || '')}</button>` : ''}${i === askThread.length - 1 && m.reply.follow?.length ? chips(m.reply.follow) : ''}</div>` : '<div class="ask-msg is-bot is-typing" aria-label="Digitando"><i></i><i></i><i></i></div>'}`).join('');
 }
 // Resposta da IA: markdown simples (parágrafos, listas e **negrito**), sempre escapado.
 function aiTextHtml(text) {
@@ -290,42 +360,47 @@ const askChips = list => `<div class="ask-chips">${list.map(q => `<button type="
 function aiReplyInner(reply, i) {
   const { text, go, follow } = parseAI(reply.raw);
   if (!text) return `<i></i><i></i><i></i>${reply.slow ? '<span>Pensando com carinho…</span>' : ''}`;
-  return `${aiTextHtml(text)}${reply.done ? '' : '<span class="ask-more" aria-label="Escrevendo"><i></i><i></i><i></i></span>'}${reply.done && reply.action ? `<button type="button" class="button button-secondary button-sm ask-action" data-ask-action="${i}">${icon('calendar')}${esc(reply.action.label)}</button>` : ''}${reply.done && go ? `<button type="button" class="text-button" data-ask-go="${go}">Abrir → ${esc(navLabels[go])}</button>` : ''}${reply.done && i === askThread.length - 1 && follow.length ? askChips(follow) : ''}`;
+  const { actions, remember } = parseAI(reply.raw);
+  const proposals = reply.done && actions.length ? `<div class="ask-proposals">${actions.map((a, k) => { const p = describeAiAction(a), state = reply.applied?.[k]; return `<div class="ask-proposal ${state ? 'is-applied' : ''}"><span>${esc(p.label)}</span>${state ? `<b>${esc(state)}</b>` : p.error ? `<small>${esc(p.error)}</small>` : `<button type="button" class="button button-primary button-sm" data-ai-apply="${i}:${k}">${esc(p.verb)}</button>`}</div>`; }).join('')}</div>` : '';
+  const memo = reply.done && remember.length ? `<p class="ask-memory">${icon('note')}Anotei: ${esc(remember.map(r => r.text).join(' · '))}</p>` : '';
+  return `${aiTextHtml(text)}${reply.done ? '' : '<span class="ask-more" aria-label="Escrevendo"><i></i><i></i><i></i></span>'}${proposals}${memo}${reply.done && reply.action ? `<button type="button" class="button button-secondary button-sm ask-action" data-ask-action="${i}">${icon('calendar')}${esc(reply.action.label)}</button>` : ''}${reply.done && go ? `<button type="button" class="text-button" data-ask-go="${go}">Abrir → ${esc(navLabels[go])}</button>` : ''}${reply.done && i === askThread.length - 1 && follow.length ? askChips(follow) : ''}`;
 }
 function aiReplyHtml(reply, i) { return `<div class="ask-msg is-bot ${parseAI(reply.raw).text ? '' : 'is-typing'}" data-ai-reply="${i}">${aiReplyInner(reply, i)}</div>`; }
 function heading(kicker, title, desc, action = '') { return `<div class="page-heading"><div><p class="eyebrow">${kicker}</p><h1>${title}</h1><p>${desc}</p></div><div class="heading-actions">${action}</div></div>`; }
 function renderAssistant() {
   return `${heading('SUA CERIMONIALISTA', 'Cerimonialista virtual.', 'Converse do seu jeito e veja o que precisa de atenção agora. Eu respondo com os dados do seu casamento.', askThread.length ? '<button type="button" class="button button-secondary" data-ask-clear>Limpar conversa</button>' : '')}
   <section class="assistant-grid assistant-page">
-    <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Pergunte à cerimonialista</h2><p class="panel-subtitle">Fornecedores, contrato, cronograma do dia, cortejo, convites, votos...</p></div></div><div class="ask-thread" id="ask-thread" aria-live="polite">${askThreadHtml()}</div><form class="ask-form" id="ask-form"><textarea name="q" rows="1" placeholder="Escreva do seu jeito: tô perdida, me dá uma dica..." aria-label="Sua pergunta"></textarea><button class="button button-primary button-sm" type="submit">Enviar</button></form></article>
-    <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">O que precisa de atenção</h2><p class="panel-subtitle">Avisos a partir do seu planejamento</p></div></div><div class="alert-list">${alerts(data).map(a => `<button type="button" class="alert-item alert-${a.level}" ${a.action ? `data-action="${a.action}"` : a.page ? `data-go="${a.page}"` : 'disabled'}><span class="alert-dot" aria-hidden="true"></span><span><strong>${esc(a.title)}</strong><small>${esc(a.text)}</small></span></button>`).join('')}</div></article>
+    <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Pergunte à cerimonialista</h2><p class="panel-subtitle">Peça para adicionar tarefas, gastos, fornecedores e convidados</p></div><button type="button" class="text-button" data-ai-memory>${icon('note')}O que ela já sabe${data.assistantMemory.length ? ` (${data.assistantMemory.length})` : ''}</button></div><div class="ask-thread" id="ask-thread" aria-live="polite">${askThreadHtml()}</div><form class="ask-form" id="ask-form"><textarea name="q" rows="1" placeholder="Escreva do seu jeito: tô perdida, me dá uma dica..." aria-label="Sua pergunta"></textarea><button class="button button-primary button-sm" type="submit">Enviar</button></form></article>
+    <article class="card panel attention-panel"><div class="panel-head"><div><h2 class="panel-title">O que precisa de atenção</h2><p class="panel-subtitle">Avisos a partir do seu planejamento</p></div></div><div class="alert-list">${alerts(data).map(a => `<button type="button" class="alert-item alert-${a.level}" ${a.action ? `data-action="${a.action}"` : a.page ? `data-go="${a.page}"` : 'disabled'}><span class="alert-dot" aria-hidden="true"></span><span><strong>${esc(a.title)}</strong><small>${esc(a.text)}</small></span></button>`).join('')}</div></article>
   </section>`;
 }
+let nextStepOpen = false;
 function renderDashboard() {
   const countdown = countdownState();
-  const pending = data.tasks.filter(t => t.status !== 'Concluído').sort(byTaskOrder), next = pending[0], tasks = pending.slice(0, 5);
-  const doneTasks = data.tasks.length - pending.length, paidRatio = planned() ? Math.min(100, Math.round((planned() - due()) / planned() * 100)) : 0, onSite = data.supplies.filter(s => s.status === 'No Local').length;
+  // Próximas tarefas (depois do próximo passo) abrem dentro da faixa verde pelo botão "Ver próximas tarefas".
+  const pending = data.tasks.filter(t => t.status !== 'Concluído').sort(byTaskOrder), next = pending[0], tasks = pending.slice(1, 6);
+  const paidRatio = planned() ? Math.min(100, Math.round((planned() - due()) / planned() * 100)) : 0;
   const groups = allExpenseCategories().map(c => { const sum = data.expenses.filter(e => e.category === c).reduce((a, e) => a + Number(e.planned || 0), 0); return { c, sum }; }).filter(x => x.sum).sort((a, b) => b.sum - a.sum);
   const today = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const stat = (page, iconName, label, value, foot) => `<button class="card stat-card" data-go="${page}"><div class="stat-top"><span class="stat-icon">${icon(iconName)}</span><span>${label}</span></div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></button>`;
-  return `${heading('PAINEL DO CASAMENTO', 'Visão geral.', today, '<button class="button button-pill" data-go="convidados">Convidados</button><button class="button button-pill" data-go="financeiro">Financeiro</button><button class="button button-pill" data-action="edit-wedding">Detalhes do casamento</button>')}
+  return `${heading('PAINEL DO CASAMENTO', 'Visão geral.', today)}
   <section class="card event-card"><span class="event-icon">${icon('heart')}</span><div class="event-info"><div class="event-title"><h2>${esc(data.wedding.couple || 'Nosso casamento')}</h2><span class="status-pill ${countdown.complete ? 'is-done' : ''}"><i></i>${countdown.unknown ? 'Data a definir' : countdown.complete ? 'Casamento realizado' : countdown.days === 0 ? 'É hoje!' : `Faltam ${countdown.days} ${countdown.days === 1 ? 'dia' : 'dias'}`}</span></div><p>${[esc(data.wedding.venue || 'Local a definir'), dateLabel(data.wedding.date), esc(data.wedding.time || '')].filter(Boolean).join(' · ')}</p></div>
   <div class="countdown ${countdown.complete || countdown.unknown ? 'countdown-complete' : ''}" id="live-countdown" aria-label="Contagem regressiva">${countdown.unknown ? '<strong>Quando é o grande dia?</strong><span>Defina a data em "Editar detalhes"</span>' : countdown.complete ? '<strong>O grande dia já aconteceu ♡</strong><span>Atualize a data nos detalhes</span>' : `<div class="count-unit"><strong data-count="days">${countdown.days}</strong><span>dias</span></div><div class="count-unit"><strong data-count="hours">${String(countdown.hours).padStart(2, '0')}</strong><span>horas</span></div><div class="count-unit"><strong data-count="minutes">${String(countdown.minutes).padStart(2, '0')}</strong><span>min</span></div><div class="count-unit"><strong data-count="seconds">${String(countdown.seconds).padStart(2, '0')}</strong><span>seg</span></div>`}</div>
-  <div class="event-actions"><button class="button button-primary" data-go="cronograma">${icon('calendar')} Ver cronograma</button><button class="button button-secondary" data-action="edit-wedding">${icon('settings')} Editar detalhes</button></div></section>
+  <div class="event-actions"><button class="button button-primary" data-go="cronograma">${icon('calendar')} Ver cronograma</button></div></section>
   ${weddingProfile()}
-  <section class="notice-card"><div><strong>${next ? 'Próximo passo' : data.tasks.length ? 'Tudo em dia' : 'Vamos começar?'}</strong><p>${next ? `${esc(next.title)} · ${esc(next.date ? shortDate(next.date) : 'Prioridade')}${next.time ? `, ${esc(next.time)}` : ''}` : data.tasks.length ? 'Todas as tarefas do cronograma foram concluídas. Agora é só aproveitar.' : 'Seu organizador está novinho. Adicione a primeira tarefa do cronograma ou cadastre os convidados.'}</p></div>${next ? `<button class="button button-secondary" data-task-done="${next.id}">Marcar como feita</button>` : data.tasks.length ? '' : `<button class="button button-secondary" data-action="add-task">${icon('plus')} Adicionar tarefa</button>`}</section>
-  <section class="stats-grid">${stat('convidados', 'users', 'Confirmados', confirmedGuests(), `de ${totalGuests()} pessoas na lista`)}${stat('financeiro', 'wallet', 'Total pago', money(spent()), `de ${money(planned() - gifted())} a pagar no total`)}${stat('financeiro', 'clock', 'Saldo a pagar', money(due()), `${paidRatio}% já quitado ou ganho`)}${stat('cronograma', 'check', 'Tarefas', `${doneTasks}/${data.tasks.length}`, `${progress()}% do cronograma`)}${stat('checklist', 'box', 'Itens no local', `${onSite}/${data.supplies.length}`, 'do checklist do que levar')}</section>
-  <section class="dashboard-grid"><article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Visão do orçamento</h2><p class="panel-subtitle">Quanto já foi pago e para onde vai o dinheiro</p></div><button class="text-button" data-go="financeiro">Ver detalhes →</button></div><div class="budget-total">${money(spent())}</div><div class="budget-meta"><span>do total de ${money(planned())}</span><span>${paidRatio}% pago</span></div><div class="progress-track"><span style="width:${paidRatio}%"></span></div><div class="legend-row"><span><i class="legend-dot"></i>Valor pago</span><span><i class="legend-dot soft"></i>Restante</span></div><div class="category-list" style="margin-top:22px">${groups.length ? groups.map(x => `<div class="category-row"><span class="category-name">${esc(x.c)}</span><span class="category-value">${money(x.sum)}</span><div class="mini-track"><span style="width:${Math.max(3, Math.round(x.sum / planned() * 100))}%"></span></div></div>`).join('') : empty('Adicione seus primeiros gastos.')}</div></article>
-  <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Próximas tarefas</h2><p class="panel-subtitle">${pending.length} ${pending.length === 1 ? 'tarefa pendente' : 'tarefas pendentes'}</p></div><button class="text-button" data-go="cronograma">Ver cronograma →</button></div><div class="task-list">${tasks.length ? tasks.map(t => `<label class="task-row"><input class="task-check" type="checkbox" data-task-check="${t.id}"><span class="task-text">${esc(t.title)}</span><span class="task-meta">${esc(t.date ? shortDate(t.date) : 'Prioridade')}${t.time ? ` · ${esc(t.time)}` : ''}</span></label>`).join('') : empty(data.tasks.length ? 'Tudo por aqui concluído!' : 'Nenhuma tarefa ainda.')}</div></article></section>`;
+  <section class="notice-card next-step"><div class="next-step-main"><div><strong>${next ? 'Próximo passo' : data.tasks.length ? 'Tudo em dia' : 'Vamos começar?'}</strong><p>${next ? `${esc(next.title)} · ${esc(next.date ? shortDate(next.date) : 'Prioridade')}${next.time ? `, ${esc(next.time)}` : ''}` : data.tasks.length ? 'Todas as tarefas do cronograma foram concluídas. Agora é só aproveitar.' : 'Seu organizador está novinho. Adicione a primeira tarefa do cronograma ou cadastre os convidados.'}</p></div><div class="next-step-actions">${tasks.length ? `<button class="button button-secondary" type="button" data-toggle-next aria-expanded="${nextStepOpen}">${nextStepOpen ? 'Ocultar próximas tarefas' : 'Ver próximas tarefas'}</button>` : ''}${next ? `<button class="button button-secondary" data-task-done="${next.id}">Marcar como feita</button>` : data.tasks.length ? '' : `<button class="button button-secondary" data-action="add-task">${icon('plus')} Adicionar tarefa</button>`}</div></div>
+  ${tasks.length ? `<div class="next-step-list" id="next-step-list"${nextStepOpen ? '' : ' hidden'}><div class="task-list">${tasks.map(t => `<label class="task-row"><input class="task-check" type="checkbox" data-task-check="${t.id}"><span class="task-text">${esc(t.title)}</span><span class="task-meta">${esc(t.date ? shortDate(t.date) : 'Prioridade')}${t.time ? ` · ${esc(t.time)}` : ''}</span></label>`).join('')}</div><div class="next-step-foot"><span>${pending.length} ${pending.length === 1 ? 'tarefa pendente' : 'tarefas pendentes'}</span><button class="text-button" data-go="cronograma">Ver cronograma →</button></div></div>` : ''}</section>
+  <section class="stats-grid">${stat('convidados', 'users', 'Confirmados', confirmedGuests(), `de ${totalGuests()} pessoas na lista`)}${stat('financeiro', 'wallet', 'Total pago', money(spent()), `de ${money(planned() - gifted())} a cargo do casal${gifted() ? ', exceto presentes' : ''}`)}${stat('financeiro', 'clock', 'Saldo a pagar', money(due()), `${paidRatio}% já quitado ou ganho`)}</section>
+  <section class="dashboard-grid dashboard-single"><article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Visão do orçamento</h2><p class="panel-subtitle">Gastos por categoria</p></div><button class="text-button" data-go="financeiro">Ver detalhes →</button></div><div class="category-list">${groups.length ? groups.map(x => `<div class="category-row"><span class="category-name">${esc(x.c)}</span><span class="category-value">${money(x.sum)}</span><div class="mini-track"><span style="width:${Math.max(3, Math.round(x.sum / planned() * 100))}%"></span></div></div>`).join('') : empty('Adicione seus primeiros gastos.')}</div></article></section>`;
 }
 function weddingProfile() {
   // Já orçado: só o que o casal vai pagar (presentes ganhos ficam de fora).
-  // Por convidado: custo total, com presentes, ÷ pessoas da lista (o mesmo da aba Convidados); sem lista, usa os previstos.
+  // Por convidado: custo total, com presentes, ÷ pessoas confirmadas na lista; sem confirmados, usa os previstos.
   const w = data.wedding, budget = Number(w.budget || 0), guests = Number(w.guestsExpected || 0), gifts = gifted(), used = planned() - gifts;
-  const listed = totalGuests(), heads = listed || guests;
+  const confirmed = confirmedGuests(), heads = confirmed || guests;
   const ratio = budget ? Math.round(used / budget * 100) : 0, over = budget && used > budget;
   return `<section class="card wedding-profile"><div class="profile-info"><p class="eyebrow">NOSSO CASAMENTO</p><h2>Um dia para lembrar</h2><ul>${w.date ? `<li>${icon('calendar')}${dateLabel(w.date)}</li>` : ''}<li>${icon('users')}${guests ? `${guests} convidados previstos` : 'Convidados previstos a definir'}</li><li>${icon('heart')}Estilo ${esc((w.style || 'a definir').toLowerCase())}${w.ceremonyType ? ` · cerimônia ${esc(w.ceremonyType.toLowerCase())}` : ''}</li></ul></div>
-    <div class="profile-boxes"><div class="profile-box"><span>Orçamento máximo</span><strong class="is-accent">${budget ? money(budget) : '—'}</strong></div><div class="profile-box"><span>Por convidado</span><strong>${heads ? money((used + gifts) / heads) : '—'}</strong>${heads ? `<small>${money(used + gifts)} no total, com presentes ÷ ${heads} ${listed ? 'pessoas da lista' : 'previstos'}${gifts ? ` · vocês pagam ${money(used / heads)}` : ''}</small>` : ''}</div><div class="profile-box profile-used"><span>Já orçado</span><strong class="${over ? 'is-over' : ''}">${money(used)}</strong>${budget ? `<div class="mini-track ${over ? 'is-over' : ''}"><span style="width:${Math.min(100, ratio)}%"></span></div><small>${over ? `${money(used - budget)} acima do orçamento máximo (${ratio}%)` : `${ratio}% do orçamento máximo`}</small>` : ''}${gifts ? `<small class="profile-gifts">Sem contar ${money(gifts)} em presentes ganhos</small>` : ''}</div></div>
+    <div class="profile-boxes"><div class="profile-box"><span>Orçamento máximo</span><strong class="is-accent">${budget ? money(budget) : '—'}</strong></div><div class="profile-box"><span>Por convidado</span><strong>${heads ? money((used + gifts) / heads) : '—'}</strong>${heads ? `<small>Valor total: ${money(used + gifts)}, dividido por ${heads} ${confirmed ? (heads === 1 ? 'pessoa confirmada na lista' : 'pessoas confirmadas na lista') : (heads === 1 ? 'convidado previsto' : 'convidados previstos')}</small>` : ''}</div><div class="profile-box profile-used"><span>Já orçado</span><strong class="${over ? 'is-over' : ''}">${money(used)}</strong>${budget ? `<div class="mini-track ${over ? 'is-over' : ''}"><span style="width:${Math.min(100, ratio)}%"></span></div><small>${over ? `${money(used - budget)} acima do orçamento máximo (${ratio}%)` : `${ratio}% do orçamento máximo`}</small>` : ''}</div></div>
     ${budget && guests ? '<p class="profile-note">O valor por convidado é uma referência para o casamento inteiro, não só para a comida.</p>' : `<button type="button" class="button button-secondary button-sm profile-edit" data-action="edit-wedding">${icon('settings')}Definir orçamento e convidados</button>`}</section>`;
 }
 function renderVendors() {
@@ -425,45 +500,116 @@ function renderGuests() {
   const diet = data.guests.filter(g => g.dietary && g.status !== 'Recusado'), expected = Number(data.wedding.guestsExpected || 0), total = totalGuests();
   const tableName = id => data.tables.find(t => t.id === id)?.name || '';
   const newRsvps = (siteRsvps || []).filter(r => !data.importedRsvps.includes(r.id));
-  const row = g => `<tr><td><div class="person-cell"><span class="person-avatar">${esc(g.name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase())}</span><span><span class="person-name">${esc(g.name)}</span><span class="person-sub">${[g.family ? `Família ${esc(g.family)}` : '', Number(g.children) ? `${g.children} criança(s)` : ''].filter(Boolean).join(' · ') || 'Convidado(a)'}</span>${g.dietary ? `<span class="diet-chip">${esc(g.dietary)}</span>` : ''}</span></div></td><td>${esc(g.group)}</td><td>${g.phone ? `<a class="phone-link" href="${esc(waLink(g.phone, `Oi, ${g.name.split(' ')[0]}! ♡`))}" target="_blank" rel="noopener">${esc(g.phone)}</a>` : '—'}</td><td>${badge(g.status)}</td><td>${people(g)} · ${Number(g.companions || 0)} acomp. · ${Number(g.children || 0)} crianças</td><td>${esc(tableName(g.tableId) || '—')}</td><td><div class="row-actions"><button data-action="edit-guest" data-id="${g.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-guest" data-id="${g.id}" aria-label="Excluir">${icon('trash')}</button></div></td></tr>`;
-  const families = [...new Set(visible.map(g => g.family || g.name))].sort((a, b) => a.localeCompare(b));
+  const row = g => `<tr><td><div class="person-cell"><span class="person-avatar">${esc(g.name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase())}</span><span><span class="person-name">${esc(g.name)}</span><span class="person-sub">${[g.family ? esc(g.family) : '', Number(g.children) ? `${g.children} criança(s)` : ''].filter(Boolean).join(' · ') || 'Convidado(a)'}</span>${g.dietary ? `<span class="diet-chip">${esc(g.dietary)}</span>` : ''}</span></div></td><td>${esc(g.group)}</td><td>${g.phone ? `<a class="phone-link" href="${esc(waLink(g.phone, `Oi, ${g.name.split(' ')[0]}! ♡`))}" target="_blank" rel="noopener">${esc(g.phone)}</a>` : '—'}</td><td>${badge(g.status)}</td><td>${people(g)} · ${Number(g.companions || 0)} acomp. · ${Number(g.children || 0)} crianças</td><td>${esc(tableName(g.tableId) || '—')}</td><td><div class="row-actions"><button data-action="edit-guest" data-id="${g.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-guest" data-id="${g.id}" aria-label="Excluir">${icon('trash')}</button></div></td></tr>`;
+  // Por grupo: quem não tem grupo fica em "Sem grupo" (sempre por último).
+  const groupOf = g => (g.family || '').trim();
+  const families = [...new Set(visible.map(groupOf))].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b));
   const chip = g => `<span class="guest-chip status-${slugOf(g.status)}" draggable="true" data-guest-id="${g.id}" title="${esc(g.status)}"><b>${esc(g.name)}</b>${people(g) > 1 ? `<small>+${people(g) - 1}</small>` : ''}${g.dietary ? `<i title="${esc(g.dietary)}">●</i>` : ''}</span>`;
   const seated = t => data.guests.filter(g => g.tableId === t.id && g.status !== 'Recusado');
   const unseated = data.guests.filter(g => !data.tables.some(t => t.id === g.tableId) && g.status !== 'Recusado');
   const view = guestView === 'familia'
-    ? `<div class="family-grid">${families.length ? families.map(f => { const members = visible.filter(g => (g.family || g.name) === f); return `<article class="card family-card"><header><h3>${esc(members.length > 1 || members[0]?.family ? `Família ${f}` : f)}</h3><span>${members.reduce((n, g) => n + people(g), 0)} pessoas</span></header><ul>${members.map(g => `<li><button type="button" class="month-task" data-action="edit-guest" data-id="${g.id}">${esc(g.name)}${people(g) > 1 ? ` <small>+${people(g) - 1}</small>` : ''}</button>${badge(g.status)}</li>`).join('')}</ul></article>`; }).join('') : `<section class="card">${empty('Nenhum convidado encontrado.')}</section>`}</div>`
+    ? `<p class="field-hint month-hint">Arraste uma pessoa para outro grupo (no celular e no tablet, segure a alça ⋮⋮). O botão Mesa cria uma mesa com as pessoas do grupo.</p><div class="family-grid">${families.length ? families.map(f => { const members = visible.filter(g => groupOf(g) === f), total = members.reduce((n, g) => n + people(g), 0); return `<article class="card family-card" data-group-drop="${esc(f)}"><header><div><h3>${esc(f || 'Sem grupo')}</h3><span>${total} ${total === 1 ? 'pessoa' : 'pessoas'}</span></div>${f ? `<button type="button" class="button button-secondary button-sm" data-group-table="${esc(f)}" title="Criar uma mesa com as pessoas deste grupo">${icon('plus')}Mesa</button>` : ''}</header><ul>${members.map(g => `<li class="guest-row" data-guest-row="${g.id}"><span class="drag-handle" aria-hidden="true" title="Arraste para outro grupo">⋮⋮</span><button type="button" class="month-task" data-action="edit-guest" data-id="${g.id}">${esc(g.name)}${people(g) > 1 ? ` <small>+${people(g) - 1}</small>` : ''}</button>${badge(g.status)}</li>`).join('')}</ul></article>`; }).join('') : `<section class="card">${empty('Nenhum convidado encontrado.')}</section>`}</div>`
     : guestView === 'mesas'
       ? `<div class="toolbar"><button type="button" class="button button-secondary" data-action="add-table">${icon('plus')}Mesa</button><span class="field-hint">Arraste os convidados para as mesas (no celular, edite o convidado e escolha a mesa).</span></div>
         <div class="tables-layout"><aside class="card table-pool" data-table-drop=""><h3>Sem mesa · ${unseated.reduce((n, g) => n + people(g), 0)} pessoas</h3><div class="chip-wrap">${unseated.map(chip).join('') || '<p class="priority-empty">Todos sentados ♡</p>'}</div></aside>
         <div class="tables-grid">${data.tables.length ? data.tables.map(t => { const list = seated(t), used = list.reduce((n, g) => n + people(g), 0), seats = Number(t.seats || 0); return `<article class="card seat-table ${seats && used > seats ? 'is-over' : ''}" data-table-drop="${t.id}"><header><div><h3>${esc(t.name)}</h3><small>${used}${seats ? ` de ${seats}` : ''} lugares</small></div><div class="row-actions"><button data-action="edit-table" data-id="${t.id}" aria-label="Editar mesa">${icon('edit')}</button><button data-action="delete-table" data-id="${t.id}" aria-label="Excluir mesa">${icon('trash')}</button></div></header>${seats ? `<div class="mini-track"><span style="width:${Math.min(100, Math.round(used / seats * 100))}%"></span></div>` : ''}<div class="chip-wrap">${list.map(chip).join('') || '<p class="priority-empty">Arraste convidados para cá.</p>'}</div></article>`; }).join('') : `<section class="card">${empty('Crie as mesas da festa para organizar os lugares.')}</section>`}</div></div>`
-      : `<section class="card table-card"><div class="table-wrap"><table><thead><tr><th>Convidado</th><th>Grupo</th><th>Telefone / WhatsApp</th><th>Convite</th><th>Pessoas</th><th>Mesa</th><th></th></tr></thead><tbody>${visible.length ? visible.map(row).join('') : `<tr><td colspan="7">${empty('Nenhum convidado encontrado.')}</td></tr>`}</tbody></table></div><div class="table-footer">Exibindo <strong>${visible.length}</strong> de <strong>${data.guests.length}</strong> convidados</div></section>`;
-  return `${heading('LISTA DE CONVIDADOS', 'Convidados.', 'Família, confirmações, restrições e mesas, prontos para mandar ao buffet.', `<button class="button button-secondary" data-action="export-guests">${icon('download')}Lista para o buffet</button><button class="button button-secondary" data-action="export-guests-csv">${icon('download')}Planilha</button><button class="button button-secondary" data-action="import-guests">${icon('upload')}Importar TXT</button><button class="button button-primary" data-action="add-guest">${icon('plus')}Adicionar convidado</button>`)}
+      : `<section class="card table-card"><div class="table-wrap"><table><thead><tr><th>Convidado</th><th>Categoria</th><th>Telefone / WhatsApp</th><th>Convite</th><th>Pessoas</th><th>Mesa</th><th></th></tr></thead><tbody>${visible.length ? visible.map(row).join('') : `<tr><td colspan="7">${empty('Nenhum convidado encontrado.')}</td></tr>`}</tbody></table></div><div class="table-footer">Exibindo <strong>${visible.length}</strong> de <strong>${data.guests.length}</strong> convidados</div></section>`;
+  return `${heading('LISTA DE CONVIDADOS', 'Convidados.', 'Grupos, confirmações, restrições e mesas, prontos para mandar ao buffet.', `<button class="button button-secondary" data-action="export-guests">${icon('download')}Lista para o buffet</button><button class="button button-secondary" data-action="export-guests-csv">${icon('download')}Planilha</button><button class="button button-secondary" data-action="import-guests">${icon('upload')}Importar TXT</button><button class="button button-primary" data-action="add-guest">${icon('plus')}Adicionar convidado</button>`)}
   <div class="summary-row"><span class="summary-chip">Na lista <strong>${total}</strong></span><span class="summary-chip">Confirmados <strong>${adults + kids}</strong> <small>${adults} adultos · ${kids} crianças</small></span><span class="summary-chip">Sem resposta <strong>${waiting.reduce((n, g) => n + people(g), 0)}</strong></span><span class="summary-chip">Restrições <strong>${diet.length}</strong></span>${expected ? `<span class="summary-chip ${total > expected ? 'is-late' : ''}">Previstos <strong>${expected}</strong> <small>${total > expected ? `${total - expected} a mais` : `${expected - total} vagas`}</small></span>` : ''}</div>
-  ${(() => { const cost = planned(), own = cost - gifted(); return cost ? `<section class="card guest-budget"><div><span>Custo por pessoa da lista</span><strong>${total ? money(cost / total) : '—'}</strong><small>${total ? `${money(cost)} no total, com presentes ÷ ${total} ${total === 1 ? 'pessoa' : 'pessoas'} da lista${cost > own ? ` · vocês pagam ${money(own / total)} por pessoa` : ''}` : 'Adicione convidados para ver o custo por pessoa.'}</small></div></section>` : ''; })()}
+  ${(() => { const cost = planned(), confirmed = confirmedGuests(); return cost ? `<section class="card guest-budget"><div><span>Custo por pessoa confirmada</span><strong>${confirmed ? money(cost / confirmed) : '—'}</strong><small>${confirmed ? `Valor total: ${money(cost)}, dividido por ${confirmed} ${confirmed === 1 ? 'pessoa confirmada' : 'pessoas confirmadas'} na lista` : 'Quando alguém confirmar presença, o custo por pessoa aparece aqui.'}</small></div></section>` : ''; })()}
   ${newRsvps.length ? `<section class="notice-card rsvp-notice"><div><strong>${newRsvps.length} ${newRsvps.length === 1 ? 'confirmação chegou' : 'confirmações chegaram'} pelo site</strong><p>${newRsvps.slice(0, 4).map(r => `${esc(r.name)} (${r.attending ? `vai · ${r.people} ${r.people === 1 ? 'pessoa' : 'pessoas'}` : 'não vai'})`).join(' · ')}${newRsvps.length > 4 ? '…' : ''}</p></div><button type="button" class="button button-primary" data-action="import-rsvps">Trazer para a lista</button></section>` : ''}
-  <div class="custom-tabs view-tabs" role="tablist"><button type="button" role="tab" data-guest-view="lista" aria-selected="${guestView === 'lista'}">Lista</button><button type="button" role="tab" data-guest-view="familia" aria-selected="${guestView === 'familia'}">Por família</button><button type="button" role="tab" data-guest-view="mesas" aria-selected="${guestView === 'mesas'}">Mesas</button></div>
-  ${guestView === 'mesas' ? '' : `<div class="toolbar"><label class="search-box"><span class="search-mark">${icon('search')}</span><input id="guest-search" type="search" placeholder="Buscar por nome, família ou telefone" value="${esc(guestSearch)}"></label><select id="guest-filter" class="filter-select" aria-label="Grupo"><option>Todos</option>${guestGroups.map(g => `<option ${guestFilter === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select><select id="guest-status-filter" class="filter-select" aria-label="Status"><option>Todos</option>${guestStatuses.map(g => `<option ${guestStatusFilter === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>`}
+  <div class="custom-tabs view-tabs" role="tablist"><button type="button" role="tab" data-guest-view="lista" aria-selected="${guestView === 'lista'}">Lista</button><button type="button" role="tab" data-guest-view="familia" aria-selected="${guestView === 'familia'}">Por grupo</button><button type="button" role="tab" data-guest-view="mesas" aria-selected="${guestView === 'mesas'}">Mesas</button></div>
+  ${guestView === 'mesas' ? '' : `<div class="toolbar"><label class="search-box"><span class="search-mark">${icon('search')}</span><input id="guest-search" type="search" placeholder="Buscar por nome, grupo ou telefone" value="${esc(guestSearch)}"></label><select id="guest-filter" class="filter-select" aria-label="Grupo"><option>Todos</option>${guestGroups.map(g => `<option ${guestFilter === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select><select id="guest-status-filter" class="filter-select" aria-label="Status"><option>Todos</option>${guestStatuses.map(g => `<option ${guestStatusFilter === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>`}
   ${view}`;
+}
+// Popup com os valores de uma categoria do Financeiro.
+function openFinanceDetails(cat) {
+  const rows = data.expenses.filter(e => e.category === cat);
+  const sum = f => rows.reduce((a, e) => a + f(e), 0);
+  const planned = sum(e => Number(e.planned || 0)), paid = sum(ownPaidOf), left = sum(dueOf);
+  const gift = sum(giftPart), giftLeft = sum(giftDueOf), giftPaid = Math.max(0, gift - giftLeft);
+  const line = (label, value, cls = '', hint = '') => `<div class="fin-line ${cls}"><span>${label}${hint ? `<small>${hint}</small>` : ''}</span><strong>${money(value)}</strong></div>`;
+  openModal(cat, `<div class="fin-details" style="grid-column:1/-1">
+    <p class="fin-sub">${rows.length} ${rows.length === 1 ? 'item' : 'itens'}</p>
+    ${line('Previsto', planned, '', 'Todos os itens, com presentes')}
+    ${line('Pagos', paid, 'is-paid', 'O que vocês já pagaram')}
+    ${line('Faltam pagar', left, left ? 'is-due' : '', left ? 'O que ainda falta vocês pagarem' : 'Tudo quitado ♡')}
+    ${gift ? `<h4>Presentes</h4>${line('Presentes pagos', giftPaid, 'is-gift', 'Já pagos por quem deu')}${giftLeft ? line('Presentes que faltam pagar', giftLeft, 'is-gift', 'Quem deu ainda vai pagar') : ''}${line('Total em presentes', gift, '', 'Não entra no que vocês pagam')}` : ''}
+  </div>`, () => {});
+  $('#modal-submit').textContent = 'Fechar'; $('#modal-cancel').hidden = true; // só informação: um botão basta
 }
 function renderFinance() {
   const allCategories = allExpenseCategories();
   const categories = expenseFilter === 'Todas' ? allCategories : [expenseFilter];
   const suppliers = [...new Set(data.expenses.map(e => (e.supplier || '').trim()).filter(Boolean))].map(name => { const rows = data.expenses.filter(e => (e.supplier || '').trim() === name); return { name, rows, planned: rows.reduce((a, e) => a + Number(e.planned || 0), 0), due: rows.reduce((a, e) => a + dueOf(e), 0), giftDue: rows.reduce((a, e) => a + giftDueOf(e), 0) }; }).sort((a, b) => b.due - a.due || a.name.localeCompare(b.name));
-  const dueCell = e => (isGift(e) ? (giftDueOf(e) > 0 ? `<span class="due-gift due-gift-left">${money(giftDueOf(e))}</span><span class="person-sub">do presente</span>` : `<span class="due-gift">${Number(e.planned || 0) ? 'Presente quitado' : 'Presente'}</span>`) : dueOf(e) > 0 ? `<span class="due-value">${money(dueOf(e))}</span>` : '<span class="due-done">Quitado</span>');
-  const totals = rows => { const paid = rows.reduce((a, e) => a + (isGift(e) ? 0 : Number(e.paid || 0)), 0), gift = rows.filter(isGift).reduce((a, e) => a + Number(e.planned || 0), 0), left = rows.reduce((a, e) => a + dueOf(e), 0), giftLeft = rows.reduce((a, e) => a + giftDueOf(e), 0); return `<div class="category-totals"><span class="category-total">${money(paid)} pagos</span>${gift > 0 ? `<span class="category-total category-gift">${money(gift)} em presentes</span>` : ''}${left > 0 ? `<span class="category-total category-due">${money(left)} faltam</span>` : ''}${giftLeft > 0 ? `<span class="category-total category-gift">${money(giftLeft)} de presente faltam</span>` : ''}</div>`; };
-  const row = e => { const files = (e.files || []).length + (e.links || []).length; return `<tr><td><span class="person-name">${esc(e.description)}</span>${e.supplier ? `<span class="person-sub">Fornecedor: ${esc(e.supplier)}</span>` : ''}${(e.installments || []).length ? (() => { const list = e.installments, next = list.filter(x => !x.paid).sort((a, b) => (a.due || '').localeCompare(b.due || ''))[0]; return `<span class="person-sub inst-sub ${next?.due && next.due < todayIso() ? 'is-late' : ''}">Parcelas: ${list.filter(x => x.paid).length}/${list.length} pagas${next ? ` · próxima ${next.due ? esc(shortDate(next.due)) : 'sem data'} (${money(next.amount)})${next.due && next.due < todayIso() ? ' · vencida' : ''}` : ''}</span>`; })() : ''}${e.notes ? `<span class="person-sub">${esc(e.notes)}</span>` : ''}</td><td>${money(e.planned)}</td><td>${money(e.paid)}</td><td>${dueCell(e)}</td><td>${badge(e.status, e.status.startsWith('Pago') || isGift(e) ? 'pago' : 'pendente')}</td><td><div class="row-actions"><button class="attach-button" data-action="attach-expense" data-id="${e.id}" aria-label="Anexos (${files})" title="Fotos, PDFs, contratos e links">${icon('clip')}${files ? `<span class="attach-count">${files}</span>` : ''}</button><button data-action="installments-expense" data-id="${e.id}" aria-label="Parcelas" title="Parcelas e vencimentos">${icon('calendar')}</button><button data-action="edit-expense" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-expense" data-id="${e.id}" aria-label="Excluir">${icon('trash')}</button></div></td></tr>`; };
+  const dueCell = e => (!isGift(e) && giftPart(e) > 0 ? `${dueOf(e) > 0 ? `<span class="due-value">${money(dueOf(e))}</span>` : '<span class="due-done">Quitado</span>'}<span class="person-sub">${giftDueOf(e) > 0 ? `+ ${money(giftDueOf(e))} do presente` : `presente de ${money(giftPart(e))}`}</span>` : isGift(e) ? (giftDueOf(e) > 0 ? `<span class="due-gift due-gift-left">${money(giftDueOf(e))}</span><span class="person-sub">do presente</span>` : `<span class="due-gift">${Number(e.planned || 0) ? 'Presente quitado' : 'Presente'}</span>`) : dueOf(e) > 0 ? `<span class="due-value">${money(dueOf(e))}</span>` : '<span class="due-done">Quitado</span>');
+  // Cabeçalho da categoria: só o botão Ver detalhes; os valores ficam no popup (openFinanceDetails).
+  const totals = (rows, cat) => `<button type="button" class="button button-secondary button-sm" data-finance-details="${esc(cat)}">Ver detalhes</button>`;
+  const row = e => { const files = (e.files || []).length + (e.links || []).length; return `<tr><td><span class="person-name">${esc(e.description)}</span>${e.supplier ? `<span class="person-sub">Fornecedor: ${esc(e.supplier)}</span>` : ''}${(e.installments || []).length ? (() => { const list = e.installments, next = list.filter(x => !x.paid).sort((a, b) => (a.due || '').localeCompare(b.due || ''))[0]; return `<span class="person-sub inst-sub ${next?.due && next.due < todayIso() ? 'is-late' : ''}">Parcelas: ${list.filter(x => x.paid).length}/${list.length} pagas${next ? ` · próxima ${next.due ? esc(shortDate(next.due)) : 'sem data'} (${money(next.amount)})${next.due && next.due < todayIso() ? ' · vencida' : ''}` : ''}</span>`; })() : ''}${e.notes ? `<span class="person-sub">${esc(e.notes)}</span>` : ''}</td><td>${money(e.planned)}</td><td>${money(e.paid)}</td><td>${dueCell(e)}</td><td>${hasSplit(e) ? `<div class="pay-split">${e.payments.map(p => `<span class="pay-chip ${p.method === GIFT ? 'is-gift' : p.paid ? 'is-paid' : ''}" title="${p.paid ? 'Pago' : 'A pagar'}">${p.paid ? '✓ ' : ''}${esc(payLabel(p.method))} · ${money(p.amount)}</span>`).join('')}</div>` : badge(e.status, e.status.startsWith('Pago') || isGift(e) ? 'pago' : 'pendente')}</td><td><div class="row-actions"><button class="attach-button" data-action="attach-expense" data-id="${e.id}" aria-label="Anexos (${files})" title="Fotos, PDFs, contratos e links">${icon('clip')}${files ? `<span class="attach-count">${files}</span>` : ''}</button><button data-action="installments-expense" data-id="${e.id}" aria-label="Parcelas" title="Parcelas e vencimentos">${icon('calendar')}</button><button data-action="edit-expense" data-id="${e.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-expense" data-id="${e.id}" aria-label="Excluir">${icon('trash')}</button></div></td></tr>`; };
   return `${heading('ORÇAMENTO', 'Financeiro.', 'Organize os valores com clareza, sem perder a leveza.', '<button class="button button-secondary" data-action="export-finance"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar PDF</button><button class="button button-secondary" data-action="import-expenses"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></svg>Importar TXT</button><button class="button button-primary" data-action="add-expense"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar gasto</button>')}
   <section class="budget-overview"><article class="card budget-box"><span>Total com presentes</span><strong>${money(planned())}</strong><small>Todos os itens do casamento</small></article><article class="card budget-box budget-own"><span>Total sem presentes</span><strong>${money(planned() - gifted())}</strong><small>O que vocês vão pagar</small></article><article class="card budget-box budget-gift"><span>Ganhamos de presente</span><strong>${money(gifted())}</strong><small>${giftDue() ? `Ainda faltam ${money(giftDue())} dos presentes` : 'Não entra no que falta pagar'}</small></article><article class="card budget-box budget-due"><span>Falta pagar</span><strong>${money(due())}</strong><small>${due() ? 'Saldo em aberto' : 'Tudo quitado ♡'}</small></article><article class="card budget-box budget-paid"><span>Já pago</span><strong>${money(spent())}</strong><small>Valores já quitados</small></article></section>
-  ${hasFoodCard() ? (() => { const rows = data.expenses.filter(e => e.status === FOOD_CARD), left = rows.reduce((n, e) => n + dueOf(e), 0), total = rows.reduce((n, e) => n + Number(e.planned || 0), 0); return `<section class="card budget-box food-card-box"><span>Vamos precisar no cartão alimentação</span><strong>${money(left)}</strong><small>${rows.length ? `${rows.length} ${rows.length === 1 ? 'gasto' : 'gastos'} no cartão · previsto ${money(total)}${total - left > 0 ? ` · já pago ${money(total - left)}` : ''}` : 'Escolha "Cartão alimentação" na forma de pagamento dos gastos para somar aqui.'}</small></section>`; })() : ''}
+  ${hasFoodCard() ? (() => { const rows = data.expenses.filter(e => foodPlannedOf(e) > 0), left = rows.reduce((n, e) => n + foodLeftOf(e), 0), total = rows.reduce((n, e) => n + foodPlannedOf(e), 0); return `<section class="card budget-box food-card-box"><span>Vamos precisar no cartão alimentação</span><strong>${money(left)}</strong><small>${rows.length ? `${rows.length} ${rows.length === 1 ? 'gasto' : 'gastos'} no cartão · previsto ${money(total)}${total - left > 0 ? ` · já pago ${money(total - left)}` : ''}` : 'Escolha "Cartão alimentação" na forma de pagamento dos gastos para somar aqui.'}</small></section>`; })() : ''}
   ${(() => { const saved = Number(data.wedding.saved || 0), left = due(), cover = left ? Math.min(100, Math.round(saved / left * 100)) : 100; return `<section class="card savings-box"><div class="savings-main"><label for="wedding-saved"><span>Temos guardado</span><small>Quanto vocês já juntaram para o casamento</small></label><div class="savings-input"><span>R$</span><input id="wedding-saved" type="number" inputmode="decimal" min="0" step=".01" placeholder="0,00" value="${saved || ''}"></div></div><div class="savings-info">${left ? `<div class="mini-track"><span style="width:${cover}%"></span></div><small>${saved >= left ? `Dá para pagar tudo o que falta e ainda sobram ${money(saved - left)} ♡` : `Cobre ${cover}% do que falta pagar · faltam juntar ${money(left - saved)}`}</small>` : `<small>${saved ? 'Tudo quitado e o valor guardado fica de folga ♡' : 'Anote aqui o valor que vocês têm guardado.'}</small>`}</div></section>`; })()}
   ${suppliers.length ? `<section class="card panel supplier-panel"><div class="panel-head"><div><h2 class="panel-title">Por fornecedor</h2><p class="panel-subtitle">Quanto falta pagar para cada um</p></div></div><div class="supplier-list">${suppliers.map(x => `<div class="supplier-row"><span class="supplier-name"><strong>${esc(x.name)}</strong><small>${x.rows.length} ${x.rows.length === 1 ? 'item' : 'itens'} · previsto ${money(x.planned)}</small></span><span class="category-totals">${x.due > 0 ? `<span class="category-total category-due">${money(x.due)} faltam</span>` : x.giftDue > 0 ? '' : '<span class="category-total">Quitado</span>'}${x.giftDue > 0 ? `<span class="category-total category-gift">${money(x.giftDue)} de presente faltam</span>` : ''}</span></div>`).join('')}</div></section>` : ''}
   <div class="toolbar"><select id="expense-filter" class="filter-select"><option>Todas</option>${allCategories.map(c => `<option ${expenseFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select><button class="button button-secondary" data-action="add-category">${icon('plus')}Categoria</button></div>
-  ${categories.map(cat => { const rows = data.expenses.filter(e => e.category === cat); const sum = rows.reduce((a, e) => a + Number(e.planned || 0), 0); const removable = !rows.length && (data.customCategories || []).includes(cat); return `<section class="category-section"><div class="card category-head" data-collapse="${esc(cat)}"><div><h3>${esc(cat)}</h3><p>${rows.length} ${rows.length === 1 ? 'item' : 'itens'} · previsto ${money(sum)}</p></div>${rows.length ? totals(rows) : removable ? `<button class="text-button" data-action="delete-category" data-id="${esc(cat)}">Remover categoria</button>` : '<span class="category-total">＋</span>'}</div><div class="card table-card"><div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Valor previsto</th><th>Valor pago</th><th>Falta pagar</th><th>Pagamento</th><th></th></tr></thead><tbody>${rows.length ? rows.map(row).join('') : `<tr><td colspan="6">${empty('Nenhum gasto nesta categoria ainda.')}</td></tr>`}</tbody></table></div></div></section>`; }).join('')}`;
+  ${categories.map(cat => { const rows = data.expenses.filter(e => e.category === cat); const sum = rows.reduce((a, e) => a + Number(e.planned || 0), 0); const removable = !rows.length && (data.customCategories || []).includes(cat); return `<section class="category-section"><div class="card category-head" data-collapse="${esc(cat)}"><div><h3>${esc(cat)}</h3><p>${rows.length} ${rows.length === 1 ? 'item' : 'itens'} · previsto ${money(sum)}</p></div>${rows.length ? totals(rows, cat) : removable ? `<button class="text-button" data-action="delete-category" data-id="${esc(cat)}">Remover categoria</button>` : '<span class="category-total">＋</span>'}</div><div class="card table-card"><div class="table-wrap"><table><thead><tr><th>Descrição</th><th>Valor previsto</th><th>Valor pago</th><th>Falta pagar</th><th>Pagamento</th><th></th></tr></thead><tbody>${rows.length ? rows.map(row).join('') : `<tr><td colspan="6">${empty('Nenhum gasto nesta categoria ainda.')}</td></tr>`}</tbody></table></div></div></section>`; }).join('')}`;
+}
+/* Ajuda & suporte e Sugestões --------------------------------------------------- */
+// As mensagens vão para a coleção "feedback" do Firestore (type: suporte | sugestao) e aparecem no painel admin → Mensagens.
+const HELP_FAQ = [
+  ['O que eu mudo não aparece no celular do meu parceiro(a)', 'Os dois precisam entrar com os próprios logins do mesmo planejamento. Confira a internet e atualize a página (puxe a tela para baixo no celular). Se o parceiro(a) ainda não tem login, peça para a gente criar o segundo acesso.'],
+  ['Apareceu "Não foi possível salvar"', 'Normalmente é a internet que caiu. Espere a conexão voltar e faça a alteração de novo. Se continuar aparecendo, mande uma mensagem contando em qual página aconteceu.'],
+  ['Não consigo enviar uma foto ou arquivo', 'Cada arquivo pode ter até 8 MB (fotos, PDFs e documentos). Fotos grandes são reduzidas sozinhas. Se der erro, confira a internet e tente um arquivo por vez.'],
+  ['Como colocar o organizador na tela inicial do celular', 'No iPhone: abra no Safari, toque em Compartilhar e depois em "Adicionar à Tela de Início". No Android: abra no Chrome, toque nos três pontinhos e em "Adicionar à tela inicial".'],
+  ['Como receber lembretes das tarefas no celular', 'Em Cronograma → Por pessoa, toque em "Na agenda". O arquivo baixado coloca as tarefas na agenda do celular, com aviso 1 dia antes e no dia.'],
+  ['Como exportar ou imprimir', 'Cronograma, Convidados (lista para o buffet), Financeiro, Cerimônia & músicas, Cerimônia do casamento e O que levar têm o botão "Exportar PDF" no topo da página.'],
+  ['Apaguei uma coisa sem querer', 'O que é excluído não volta pelo app. Mande uma mensagem dizendo o que foi e quando, que a gente vê se consegue ajudar.'],
+];
+function feedbackForm(type) {
+  const help = type === 'suporte';
+  const topics = help ? ['Problema no app', 'Dúvida de como usar', 'Acesso ou pagamento', 'Outro assunto'] : ['Nova função', 'Melhoria em algo que já existe', 'Visual / aparência', 'Outra ideia'];
+  return `<form class="card panel feedback-form" data-feedback="${type}">
+    <div class="panel-head"><div><h2 class="panel-title">${help ? 'Fale com a gente' : 'Mande sua sugestão'}</h2><p class="panel-subtitle">${help ? 'Não achou a solução acima? Conte o que aconteceu que a gente responde.' : 'O que deixaria o organizador ainda melhor para vocês?'}</p></div></div>
+    <div class="modal-fields">
+      <div class="field"><label for="fb-subject-${type}">${help ? 'Assunto' : 'Tipo de sugestão'}</label><select id="fb-subject-${type}" name="subject">${topics.map(t => `<option>${t}</option>`).join('')}</select></div>
+      ${help ? `<div class="field"><label for="fb-contact-${type}">WhatsApp para resposta (opcional)</label><input id="fb-contact-${type}" name="contact" type="tel" maxlength="40" placeholder="(11) 99999-0000"></div>` : ''}
+      <div class="field full"><label for="fb-message-${type}">${help ? 'Mensagem' : 'Sua sugestão'}</label><textarea id="fb-message-${type}" name="message" required minlength="3" maxlength="2000" placeholder="${help ? 'Conte o que aconteceu, em qual página e no celular ou no computador.' : 'Ex.: queria poder dividir os convidados por mesa direto na lista...'}"></textarea></div>
+    </div>
+    <div class="feedback-actions"><button class="button button-primary" type="submit">${icon(help ? 'chat' : 'heart')}${help ? 'Enviar mensagem' : 'Enviar sugestão'}</button><small class="feedback-status" role="status"></small></div>
+  </form>`;
+}
+function renderHelp() {
+  return `${heading('SISTEMA', 'Ajuda & suporte.', 'Respostas rápidas para os problemas mais comuns. Se precisar, mande uma mensagem para a gente.')}
+  <section class="card panel help-faq"><div class="panel-head"><div><h2 class="panel-title">Como resolver</h2><p class="panel-subtitle">Toque numa pergunta para ver a resposta</p></div></div>
+    ${HELP_FAQ.map(([q, a]) => `<details class="help-item"><summary>${esc(q)}</summary><p>${esc(a)}</p></details>`).join('')}
+  </section>
+  ${feedbackForm('suporte')}`;
+}
+function renderSuggestions() {
+  return `${heading('SISTEMA', 'Sugestões.', 'Ideias de melhoria para o organizador. Lemos todas com carinho.')}
+  ${feedbackForm('sugestao')}`;
+}
+function bindFeedback(page) {
+  page.querySelectorAll('[data-feedback]').forEach(form => form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const type = form.dataset.feedback, button = form.querySelector('button[type="submit"]'), status = form.querySelector('.feedback-status');
+    const message = form.message.value.trim(); if (message.length < 3) { form.message.focus(); return; }
+    button.disabled = true; status.textContent = 'Enviando...';
+    try {
+      await addDoc(collection(db, 'feedback'), { type, subject: form.subject.value.slice(0, 80), message: message.slice(0, 2000), contact: (form.contact?.value || '').trim().slice(0, 40), uid: activeUser?.uid || '', email: activeUser?.email || '', couple: String(data.wedding.couple || '').slice(0, 120), createdAt: serverTimestamp(), status: 'novo' });
+      form.reset(); status.textContent = '';
+      notify(type === 'suporte' ? 'Mensagem enviada! A gente responde o quanto antes ♡' : 'Sugestão enviada! Obrigado por ajudar a melhorar ♡');
+      form.insertAdjacentHTML('afterend', `<p class="feedback-sent">${type === 'suporte' ? 'Recebemos sua mensagem ♡ Se deixou o WhatsApp, a resposta chega por lá.' : 'Recebemos sua sugestão ♡ Obrigado!'}</p>`);
+    } catch (error) {
+      console.error('Falha ao enviar feedback:', error);
+      status.textContent = 'Não foi possível enviar. Confira a internet e tente de novo.';
+    } finally { button.disabled = false; }
+  }));
 }
 function renderCeremony() {
   return `${heading('UM MOMENTO DE CADA VEZ', 'Cerimônia & músicas.', 'Organize a ordem de entrada, as músicas e os combinados do grande dia.', '<button class="button button-secondary" data-action="export-ceremony"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar roteiro em PDF</button><button class="button button-secondary" data-action="import-ceremony"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></svg>Importar TXT</button><button class="button button-primary" data-action="add-ceremony"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar etapa</button>')}
   <section class="ceremony-print"><header class="print-header"><p class="eyebrow">ROTEIRO DA CERIMÔNIA</p><h1>${esc(data.wedding.couple)}</h1><p>${dateLabel(data.wedding.date)} · ${esc(data.wedding.venue)}</p></header><p class="print-note">Este roteiro é um guia para o cortejo. Obrigada por fazer parte deste momento tão especial!</p>
-  <section class="card table-card ceremony-table"><div class="table-wrap"><table><thead><tr><th>#</th><th>Etapa</th><th>Participantes</th><th>Música · artista</th><th>Orientações</th><th class="no-print"></th></tr></thead><tbody>${data.ceremony.length ? data.ceremony.map((c, i) => `<tr class="ceremony-row" data-ceremony-id="${c.id}" title="Arraste para mudar a ordem"><td><span class="step-cell"><span class="drag-handle no-print" aria-hidden="true">⋮⋮</span><span class="step-index">${String(i + 1).padStart(2, '0')}</span></span></td><td><strong>${esc(c.step)}</strong></td><td>${esc(c.participants)}</td><td class="music-cell"><div class="music-title">${esc(c.music)}</div><div class="music-artist">${esc(c.artist)}</div></td><td><span class="instructions">${esc(c.notes || '—')}</span></td><td class="no-print"><div class="row-actions"><button data-action="edit-ceremony" data-id="${c.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-ceremony" data-id="${c.id}" aria-label="Excluir">${icon('trash')}</button></div></td></tr>`).join('') : `<tr><td colspan="6">${empty('Adicione as etapas da cerimônia.')}</td></tr>`}</tbody></table></div></section><section class="card print-note orientation-note"><h2>Orientações para os Padrinhos e Auxiliares</h2><ul><li>Evitem levar celular e chaves nos bolsos durante a cerimônia.</li><li>Caminhem em ritmo tranquilo, mantendo espaço entre os casais.</li><li>Sigam o posicionamento combinado e cumprimentem os noivos com calma no altar.</li></ul></section></section>`;
+  <section class="card table-card ceremony-table"><div class="table-wrap"><table><thead><tr><th>#</th><th>Etapa</th><th>Participantes</th><th>Música · artista</th><th>Orientações</th><th class="no-print"></th></tr></thead><tbody>${data.ceremony.length ? data.ceremony.map((c, i) => `<tr class="ceremony-row" data-ceremony-id="${c.id}" title="Arraste para mudar a ordem"><td><span class="step-cell"><span class="drag-handle no-print" aria-hidden="true">⋮⋮</span><span class="step-index">${String(i + 1).padStart(2, '0')}</span></span></td><td><strong>${esc(c.step)}</strong></td><td>${esc(c.participants)}${c.names ? `<span class="ceremony-names">${c.names.split(/\n+/).map(n => n.trim()).filter(Boolean).map(n => `<span>${esc(n)}</span>`).join('')}</span>` : ''}</td><td class="music-cell"><div class="music-title">${esc(c.music)}</div><div class="music-artist">${esc(c.artist)}</div></td><td><span class="instructions">${esc(c.notes || '—')}</span></td><td class="no-print"><div class="row-actions"><button data-action="edit-ceremony" data-id="${c.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-ceremony" data-id="${c.id}" aria-label="Excluir">${icon('trash')}</button></div></td></tr>`).join('') : `<tr><td colspan="6">${empty('Adicione as etapas da cerimônia.')}</td></tr>`}</tbody></table></div></section><section class="card print-note orientation-note"><h2>Orientações para os Padrinhos e Auxiliares</h2><ul><li>Evitem levar celular e chaves nos bolsos durante a cerimônia.</li><li>Caminhem em ritmo tranquilo, mantendo espaço entre os casais.</li><li>Sigam o posicionamento combinado e cumprimentem os noivos com calma no altar.</li></ul></section></section>`;
 }
 function loadSiteRsvps() {
   if (!plannerSlug || siteRsvps !== null) return;
@@ -492,14 +638,14 @@ function exportGuestsPdf() {
   pdfHeading(doc, 'Lista de convidados confirmados', `${data.wedding.couple}  •  ${dateLabel(data.wedding.date)}  •  ${data.wedding.venue}`);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(45);
   doc.text(`Confirmados: ${adults + kids} pessoas (${adults} adultos e ${kids} crianças)     Com restrição alimentar: ${list.filter(g => g.dietary).length}`, 14, 39);
-  doc.autoTable({ startY: 46, head: [['Convidado', 'Família', 'Grupo', 'Adultos', 'Crianças', 'Restrição alimentar', 'Mesa']], body: list.map(g => [g.name, g.family || '—', g.group, 1 + Number(g.companions || 0), Number(g.children || 0), g.dietary || '—', tableName(g.tableId)]), theme: 'grid', margin: { left: 14, right: 14, bottom: 16 }, styles: { font: 'helvetica', fontSize: 9, cellPadding: 3, lineColor: [205, 211, 205], lineWidth: .15 }, headStyles: { fillColor: [95, 107, 42], textColor: 255 }, rowPageBreak: 'avoid', columnStyles: { 3: { halign: 'center' }, 4: { halign: 'center' } } });
+  doc.autoTable({ startY: 46, head: [['Convidado', 'Grupo', 'Categoria', 'Adultos', 'Crianças', 'Restrição alimentar', 'Mesa']], body: list.map(g => [g.name, g.family || '—', g.group, 1 + Number(g.companions || 0), Number(g.children || 0), g.dietary || '—', tableName(g.tableId)]), theme: 'grid', margin: { left: 14, right: 14, bottom: 16 }, styles: { font: 'helvetica', fontSize: 9, cellPadding: 3, lineColor: [205, 211, 205], lineWidth: .15 }, headStyles: { fillColor: [95, 107, 42], textColor: 255 }, rowPageBreak: 'avoid', columnStyles: { 3: { halign: 'center' }, 4: { halign: 'center' } } });
   const diets = Object.entries(list.filter(g => g.dietary).reduce((acc, g) => ({ ...acc, [g.dietary]: (acc[g.dietary] || 0) + 1 }), {}));
   if (diets.length) doc.autoTable({ startY: doc.lastAutoTable.finalY + 8, head: [['Restrição', 'Quantidade']], body: diets, theme: 'grid', margin: { left: 14, right: 160 }, styles: { font: 'helvetica', fontSize: 9, cellPadding: 3 }, headStyles: { fillColor: [95, 107, 42], textColor: 255 } });
   pdfFooter(doc); doc.save('lista-convidados-buffet.pdf'); notify('Lista para o buffet exportada em PDF.');
 }
 function exportGuestsCsv() {
   const cell = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const rows = [['Nome', 'Telefone', 'Grupo', 'Família', 'Status', 'Acompanhantes', 'Crianças', 'Restrição alimentar', 'Mesa', 'Observações'], ...data.guests.map(g => [g.name, g.phone, g.group, g.family, g.status, g.companions || 0, g.children || 0, g.dietary, data.tables.find(t => t.id === g.tableId)?.name || '', g.notes])];
+  const rows = [['Nome', 'Telefone', 'Categoria', 'Grupo', 'Status', 'Acompanhantes', 'Crianças', 'Restrição alimentar', 'Mesa', 'Observações'], ...data.guests.map(g => [g.name, g.phone, g.group, g.family, g.status, g.companions || 0, g.children || 0, g.dietary, data.tables.find(t => t.id === g.tableId)?.name || '', g.notes])];
   const blob = new Blob(['\ufeff' + rows.map(r => r.map(cell).join(';')).join('\n')], { type: 'text/csv;charset=utf-8' });
   const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: 'convidados.csv' });
   document.body.append(link); link.click(); link.remove();
@@ -557,10 +703,13 @@ function renderDayD() {
   const countdown = countdownState(), fullTimeline = dayDTimeline(), timeline = fullTimeline.filter(i => dayTrack === 'Tudo' || i.track === dayTrack || (i.track === 'Geral' && dayTrack !== 'Equipe')), hiredVendors = (data.vendors || []).filter(v => v.status === 'Contratado');
   const tel = phone => String(phone || '').replace(/[^\d+]/g, '');
   const kitDone = data.kit.filter(k => k.done).length;
-  return `${heading('DIA DO CASAMENTO', 'Dia do casamento.', 'O roteiro do grande dia, a equipe, os endereços e o que fazer se algo sair do plano.', `<button class="button button-secondary" data-action="export-dayd">${icon('download')}Exportar PDF</button><button class="button button-primary" data-action="person-scripts">${icon('users')}Roteiro por pessoa</button>`)}
+  const tabs = `<div class="custom-tabs view-tabs" role="tablist"><button type="button" role="tab" data-day-tab="roteiro" aria-selected="${dayTab === 'roteiro'}">Roteiro do dia</button><button type="button" role="tab" data-day-tab="cerimonial" aria-selected="${dayTab === 'cerimonial'}">Cerimonial</button></div>`;
+  if (dayTab === 'cerimonial') return `${heading('DIA DO CASAMENTO', 'Cerimônia do casamento.', 'O passo a passo do dia, com horários, responsáveis e orientações para a equipe.', `<button class="button button-secondary" data-action="export-ceremonial">${icon('download')}Exportar PDF</button><button class="button button-primary" data-action="add-ceremonial">${icon('plus')}Adicionar horário</button>`)}${tabs}${renderCeremonial()}`;
+  return `${heading('DIA DO CASAMENTO', 'Cerimônia do casamento.', 'O roteiro do grande dia, a equipe, os endereços e o que fazer se algo sair do plano.', `<button class="button button-secondary" data-action="export-dayd">${icon('download')}Exportar PDF</button><button class="button button-primary" data-action="person-scripts">${icon('users')}Roteiro por pessoa</button>`)}
+  ${tabs}
   <div class="summary-row"><span class="summary-chip">${countdown.unknown ? 'Data a definir' : countdown.complete ? 'Casamento realizado ♡' : `Faltam <strong>${countdown.days}</strong> dias`}</span><span class="summary-chip">Na linha do tempo <strong>${timeline.length}</strong></span><span class="summary-chip">Fornecedores com horário <strong>${hiredVendors.filter(v => v.arrival).length}/${hiredVendors.length}</strong></span><span class="summary-chip">Kit separado <strong>${kitDone}/${data.kit.length}</strong></span></div>
   <div class="dayd-grid">
-    <article class="card panel dayd-timeline"><div class="panel-head"><div><h2 class="panel-title">Linha do tempo do dia</h2><p class="panel-subtitle">${dayTrack === 'Noiva' ? 'Cronograma da noiva (com os momentos de todos)' : dayTrack === 'Noivo' ? 'Cronograma do noivo (com os momentos de todos)' : dayTrack === 'Equipe' ? 'Chegada e montagem dos fornecedores' : 'Cerimonial, fornecedores e tarefas do dia, em ordem'}</p></div><button class="text-button" data-go="cerimonial">Editar cerimonial →</button></div>
+    <article class="card panel dayd-timeline"><div class="panel-head"><div><h2 class="panel-title">Linha do tempo do dia</h2><p class="panel-subtitle">${dayTrack === 'Noiva' ? 'Cronograma da noiva (com os momentos de todos)' : dayTrack === 'Noivo' ? 'Cronograma do noivo (com os momentos de todos)' : dayTrack === 'Equipe' ? 'Chegada e montagem dos fornecedores' : 'Cerimonial, fornecedores e tarefas do dia, em ordem'}</p></div><button class="text-button" data-day-tab="cerimonial">Editar cerimonial →</button></div>
       <div class="custom-tabs view-tabs track-tabs" role="tablist">${['Tudo', 'Noiva', 'Noivo', 'Equipe'].map(t => `<button type="button" role="tab" data-day-track="${t}" aria-selected="${dayTrack === t}">${t}</button>`).join('')}</div>
       ${timeline.length ? `<ol class="dayd-list">${timeline.map(i => `<li class="dayd-${i.kind} ${i.done ? 'is-done' : ''}"><span class="dayd-time">${esc(i.time || '—')}</span><span class="dayd-mark" aria-hidden="true"></span><span><strong>${esc(i.title)}${i.track === 'Noiva' || i.track === 'Noivo' ? ` <em class="track-tag track-${slugOf(i.track)}">${i.track}</em>` : ''}</strong>${i.who ? `<small>${esc(i.who)}</small>` : ''}</span></li>`).join('')}</ol>` : empty(fullTimeline.length ? 'Nada neste cronograma ainda. No Cerimonial do casamento, escolha "Noiva" ou "Noivo" em "Cronograma de quem".' : 'Monte o cerimonial do dia e defina o horário de chegada dos fornecedores.')}</article>
     <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Chegada dos fornecedores</h2><p class="panel-subtitle">Horário combinado com cada um</p></div></div>
@@ -583,7 +732,6 @@ function renderHoneymoon() {
   const nights = h.start && h.end ? Math.max(0, Math.round((fromIso(h.end) - fromIso(h.start)) / 864e5)) : 0;
   const untilTrip = h.start ? Math.round((fromIso(h.start) - fromIso(todayIso())) / 864e5) : null;
   const toSave = Math.max(0, budget - saved), savedRatio = budget ? Math.min(100, Math.round(saved / budget * 100)) : 0;
-  const board = data.hmBoard[0] || { files: [], links: [] };
   const types = bookingTypes.filter(t => data.hmBookings.some(b => b.type === t));
   const bookingRow = (b, cheapest) => { const files = (b.files || []).length + (b.links || []).length; return `<tr><td><span class="person-name">${esc(b.title)}${cheapest ? ' <span class="vendor-flag">Menor preço</span>' : ''}</span>${b.code ? `<span class="person-sub">Código: ${esc(b.code)}</span>` : ''}${b.notes ? `<span class="person-sub">${esc(b.notes)}</span>` : ''}</td><td>${b.checkin ? esc(shortDate(b.checkin)) : '—'}${b.checkout ? ` → ${esc(shortDate(b.checkout))}` : ''}</td><td>${money(b.price)}</td><td><select class="status-select" data-booking-status="${b.id}" aria-label="Status">${bookingStatuses.map(st => `<option ${b.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select></td><td><div class="row-actions">${b.link ? `<a class="icon-button" href="${esc(safeNoteUrl(/^[a-z]+:/i.test(b.link) ? b.link : `https://${b.link}`))}" target="_blank" rel="noopener noreferrer" aria-label="Abrir link">${icon('link')}</a>` : ''}<button class="attach-button" data-action="attach-booking" data-id="${b.id}" aria-label="Anexos">${icon('clip')}${files ? `<span class="attach-count">${files}</span>` : ''}</button><button data-action="edit-hmBooking" data-id="${b.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-hmBooking" data-id="${b.id}" aria-label="Excluir">${icon('trash')}</button></div></td></tr>`; };
   const days = [...new Set(data.hmItinerary.map(i => i.date))].sort();
@@ -591,11 +739,9 @@ function renderHoneymoon() {
   return `${heading('LUA DE MEL', 'Nossa viagem.', 'Destinos, reservas, roteiro e malas, com o orçamento separado do casamento.', `<button class="button button-primary" data-action="edit-honeymoon">${icon('plane')}Detalhes da viagem</button>`)}
   <section class="card wedding-profile honeymoon-hero"><div class="profile-info"><p class="eyebrow">NOSSA VIAGEM DOS SONHOS</p><h2>${esc(h.destination || 'Para onde vamos?')}</h2><ul>${h.start ? `<li>${icon('calendar')}${esc(dateLabel(h.start))}${h.end ? ` a ${esc(dateLabel(h.end))}` : ''}${nights ? ` · ${nights} noites` : ''}</li>` : '<li>' + icon('calendar') + 'Datas a definir</li>'}${untilTrip !== null && untilTrip >= 0 ? `<li>${icon('plane')}${untilTrip === 0 ? 'É hoje! Boa viagem ♡' : `Faltam ${untilTrip} dias para a viagem`}</li>` : ''}</ul></div>
     <div class="profile-boxes"><div class="profile-box"><span>Orçamento da viagem</span><strong class="is-accent">${budget ? money(budget) : '—'}</strong><small>Reservado: ${money(booked)} · pago: ${money(paid)}</small></div><div class="profile-box"><span>Já economizado</span><strong>${money(saved)}</strong>${budget ? `<div class="mini-track"><span style="width:${savedRatio}%"></span></div><small>${savedRatio}% da meta</small>` : ''}</div><div class="profile-box"><span>Falta economizar</span><strong class="${toSave ? 'is-over' : ''}">${budget ? money(toSave) : '—'}</strong><small>${budget && booked > budget ? `As reservas passam do orçamento em ${money(booked - budget)}` : 'Atualize o valor economizado nos detalhes'}</small></div></div></section>
-  <div class="dayd-grid">
+  <div class="hm-destinations">
     <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Destinos desejados</h2><p class="panel-subtitle">Compare e escolha o seu</p></div><button class="text-button" data-action="add-hmDestination">+ Destino</button></div>
       ${data.hmDestinations.length ? `<div class="dayd-rows">${data.hmDestinations.map(d => `<div class="dayd-row ${h.destination === d.name ? 'is-chosen' : ''}"><span><strong>${esc(d.name)}${h.destination === d.name ? ' ♡' : ''}</strong><small>${[d.estimate ? `cerca de ${money(d.estimate)}` : '', d.season ? `melhor época: ${esc(d.season)}` : '', d.notes ? esc(d.notes) : ''].filter(Boolean).join(' · ') || 'Sem detalhes'}</small></span>${h.destination === d.name ? '' : `<button type="button" class="button button-secondary button-sm" data-choose-destination="${d.id}">Escolher</button>`}<div class="row-actions"><button data-action="edit-hmDestination" data-id="${d.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-hmDestination" data-id="${d.id}" aria-label="Excluir">${icon('trash')}</button></div></div>`).join('')}</div>` : '<p class="priority-empty">Anote os lugares que vocês sonham conhecer, com o custo estimado.</p>'}</article>
-    <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Nossa viagem dos sonhos</h2><p class="panel-subtitle">Fotos, links e ideias</p></div><button class="text-button" data-action="edit-board">+ Fotos e links</button></div>
-      ${(board.files || []).length || (board.links || []).length ? `<div class="dream-grid">${(board.files || []).filter(f => f.type.startsWith('image/')).map(f => `<span class="dream-photo" data-dream-file="${f.id}"><img alt="${esc(f.name)}"></span>`).join('')}</div>${(board.links || []).length ? `<ul class="dream-links">${board.links.map(l => `<li><a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${icon('link')}${esc(l.title || l.url)}</a></li>`).join('')}</ul>` : ''}` : '<p class="priority-empty">Salve fotos de inspiração, vídeos e links de hotéis e passeios.</p>'}</article>
   </div>
   <section class="card panel hm-section"><div class="panel-head"><div><h2 class="panel-title">Hospedagens, passagens e passeios</h2><p class="panel-subtitle">Deixe como "Opção" para comparar e mude para "Reservado" quando fechar</p></div><button class="button button-secondary button-sm" data-action="add-hmBooking">${icon('plus')}Reserva ou opção</button></div>
     ${types.length ? types.map(t => { const list = data.hmBookings.filter(b => b.type === t), options = list.filter(b => b.status === 'Opção' && Number(b.price) > 0), cheapest = options.length > 1 ? options.reduce((a, b) => (Number(b.price) < Number(a.price) ? b : a)).id : ''; return `<h3 class="hm-type">${esc(t)}</h3><div class="table-wrap"><table class="hm-table"><thead><tr><th>Reserva</th><th>Datas</th><th>Valor</th><th>Status</th><th></th></tr></thead><tbody>${list.map(b => bookingRow(b, b.id === cheapest)).join('')}</tbody></table></div>`; }).join('') : empty('Cadastre hotéis, voos e passeios para comparar e controlar as reservas.')}</section>
@@ -608,27 +754,38 @@ function renderHoneymoon() {
   </div>`;
 }
 // Todos os arquivos e links do planejamento, de onde quer que tenham sido anexados.
+// Central de documentos: só contratos e documentos pessoais.
+// Contratos = arquivos dos fornecedores, dos gastos (o "Contratar" lança o gasto e o contrato costuma ficar anexado nele),
+// documentos da categoria Contratos e qualquer arquivo com "contrato" no nome anexado em tarefas ou na lua de mel.
+// Links (de loja, Instagram, site) só entram se o nome ou o endereço falar em contrato; os da própria Central entram todos.
+// Fotos de inspiração e os outros anexos de tarefas e da lua de mel ficam só onde foram anexados.
+const isContractName = name => /contrat/i.test(name || '');
 function allDocuments() {
   const sources = [
-    ['documents', 'Documentos', r => r.title], ['expenses', 'Gastos', r => r.description], ['vendors', 'Fornecedores', r => r.name],
-    ['tasks', 'Tarefas', r => r.title], ['hmBookings', 'Lua de mel', r => r.title], ['hmBoard', 'Lua de mel', r => r.title], ['inspirations', 'Inspirações', r => r.title],
+    ['documents', r => (CONTRACT_CATEGORIES.includes(r.category) ? 'Contratos' : 'Documentos pessoais'), r => r.title],
+    ['vendors', () => 'Contratos', r => r.name],
+    ['expenses', () => 'Contratos', r => r.description],
+    ['tasks', () => 'Contratos', r => r.title, true],
+    ['hmBookings', () => 'Contratos', r => r.title, true],
   ];
-  return sources.flatMap(([coll, origin, label]) => (data[coll] || []).flatMap(record => [
-    ...(record.files || []).map(file => ({ kind: 'file', coll, origin, record, label: label(record), file, name: file.name, date: file.addedAt || '' })),
-    ...(record.links || []).map(link => ({ kind: 'link', coll, origin, record, label: label(record), link, name: link.title || link.url, date: '' })),
-  ]));
+  return sources.flatMap(([coll, originOf, label, onlyContracts]) => (data[coll] || []).flatMap(record => { const origin = originOf(record); return [
+    ...(record.files || []).filter(file => !onlyContracts || isContractName(file.name)).map(file => ({ kind: 'file', coll, origin, record, label: label(record), file, name: file.name, date: file.addedAt || '' })),
+    ...(record.links || []).filter(link => coll === 'documents' || isContractName(`${link.title} ${link.url}`)).map(link => ({ kind: 'link', coll, origin, record, label: label(record), link, name: link.title || link.url, date: '' })),
+  ]; }));
 }
 function openFile(file) {
+  if (file.type?.startsWith('image/')) { openLightbox([file], 0); return; } // fotos: tela cheia aqui mesmo
   const win = window.open('', '_blank');
   readAttachment(file).then(url => { const blobUrl = URL.createObjectURL(dataUrlToBlob(url)); if (win) win.location.href = blobUrl; else location.href = blobUrl; })
     .catch(e => { console.error(e); win?.close(); notify('Não foi possível abrir o arquivo.'); });
 }
 function renderDocuments() {
   const all = allDocuments(), origins = ['Todos', ...new Set(all.map(d => d.origin))];
+  if (!origins.includes(docFilter)) docFilter = 'Todos';
   const visible = all.filter(d => (docFilter === 'Todos' || d.origin === docFilter) && `${d.name} ${d.label}`.toLowerCase().includes(docSearch.toLowerCase())).sort((a, b) => b.date.localeCompare(a.date) || a.name.localeCompare(b.name));
   const checkDone = data.docChecklist.filter(d => d.done).length;
   const ext = d => d.kind === 'link' ? icon('link') : d.file.type.startsWith('image/') ? `<img alt="" data-thumb="${d.coll}|${d.record.id}|${d.file.id}">` : `<b>${esc((d.name.split('.').pop() || 'arq').slice(0, 4).toUpperCase())}</b>`;
-  return `${heading('DOCUMENTOS', 'Central de documentos.', 'Contratos, comprovantes, notas fiscais e documentos da cerimônia, todos num lugar só. Inclui os arquivos anexados nos gastos, fornecedores, tarefas e lua de mel.', `<button class="button button-primary" data-action="add-document">${icon('plus')}Novo documento</button>`)}
+  return `${heading('DOCUMENTOS', 'Central de documentos.', 'Contratos e documentos pessoais num lugar só. Inclui os arquivos anexados nos fornecedores e nos gastos.', `<button class="button button-primary" data-action="add-document">${icon('plus')}Novo documento</button>`)}
   <div class="summary-row"><span class="summary-chip">Arquivos <strong>${all.filter(d => d.kind === 'file').length}</strong></span><span class="summary-chip">Links <strong>${all.filter(d => d.kind === 'link').length}</strong></span><span class="summary-chip">Documentos essenciais <strong>${checkDone}/${data.docChecklist.length}</strong></span></div>
   <div class="dayd-grid">
     <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Documentos essenciais</h2><p class="panel-subtitle">O que precisa estar pronto para o casamento</p></div></div>
@@ -637,32 +794,70 @@ function renderDocuments() {
     <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Meus documentos</h2><p class="panel-subtitle">Pastas com arquivos e links</p></div><button class="text-button" data-action="add-document">+ Documento</button></div>
       ${data.documents.length ? `<div class="dayd-rows">${data.documents.map(d => { const n = (d.files || []).length + (d.links || []).length; return `<div class="dayd-row"><span><strong>${esc(d.title)}</strong><small>${esc(d.category || 'Outros')}${d.date ? ` · ${esc(shortDate(d.date))}` : ''} · ${n} ${n === 1 ? 'anexo' : 'anexos'}${d.notes ? ` · ${esc(d.notes)}` : ''}</small></span><button type="button" class="button button-secondary button-sm" data-action="attach-document" data-id="${d.id}">${icon('clip')}Anexos</button><div class="row-actions"><button data-action="edit-document" data-id="${d.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-document" data-id="${d.id}" aria-label="Excluir">${icon('trash')}</button></div></div>`; }).join('')}</div>` : '<p class="priority-empty">Crie uma pasta para cada documento (certidões, contratos, notas) e anexe os arquivos.</p>'}</article>
   </div>
-  <section class="card panel"><div class="panel-head"><div><h2 class="panel-title">Todos os arquivos</h2><p class="panel-subtitle">${visible.length} ${visible.length === 1 ? 'item' : 'itens'}</p></div></div>
+  <section class="card panel"><div class="panel-head"><div><h2 class="panel-title">Contratos e documentos pessoais</h2><p class="panel-subtitle">${visible.length} ${visible.length === 1 ? 'item' : 'itens'}</p></div></div>
     <div class="toolbar"><label class="search-box"><span class="search-mark">${icon('search')}</span><input id="doc-search" type="search" placeholder="Buscar arquivo ou origem" value="${esc(docSearch)}"></label><div class="ask-chips doc-filters">${origins.map(o => `<button type="button" class="ask-chip ${docFilter === o ? 'is-on' : ''}" data-doc-filter="${esc(o)}">${esc(o)}</button>`).join('')}</div></div>
     ${visible.length ? `<div class="doc-list">${visible.map((d, i) => `<div class="attach-item"><span class="attach-thumb">${ext(d)}</span><span class="attach-name"><strong>${esc(d.name)}</strong><small>${esc(d.origin)} · ${esc(d.label)}${d.kind === 'file' ? ` · ${fileSize(d.file.size)}` : ''}</small></span>${d.kind === 'link' ? `<a class="button button-secondary button-sm" href="${esc(d.link.url)}" target="_blank" rel="noopener noreferrer">Abrir</a>` : `<button type="button" class="button button-secondary button-sm" data-open-doc="${i}">Abrir</button>`}<button type="button" class="icon-button" data-doc-source="${i}" aria-label="Ver onde está anexado" title="Ver onde está anexado">${icon('clip')}</button></div>`).join('')}</div>` : empty(all.length ? 'Nada encontrado com essa busca.' : 'Os arquivos que vocês anexarem em qualquer parte do planejamento aparecem aqui.')}</section>`;
 }
+// Inspirações: a lista mostra os murais; tocar num mural abre as fotos em colunas (como no Pinterest)
+// e tocar numa foto abre em tela cheia aqui mesmo (openLightbox).
+let inspOpenId = null;
+const inspPhotos = b => (b.files || []).filter(f => f.type.startsWith('image/'));
 function renderInspirations() {
-  const cover = b => (b.files || []).filter(f => f.type.startsWith('image/')).slice(0, 4);
+  const open = inspOpenId && data.inspirations.find(b => b.id === inspOpenId);
+  if (open) return renderInspBoard(open);
+  inspOpenId = null;
+  const cover = b => inspPhotos(b).slice(0, 4);
   return `${heading('INSPIRAÇÕES', 'Inspirações.', 'Murais com fotos, links e cores para cada parte do casamento, prontos para mostrar aos fornecedores.', `<button class="button button-primary" data-action="add-inspiration">${icon('plus')}Novo mural</button>`)}
-  <div class="insp-grid">${data.inspirations.map(b => { const pics = cover(b), n = (b.files || []).length, l = (b.links || []).length; return `<article class="card insp-card">
-    <button type="button" class="insp-mosaic count-${pics.length}" data-action="attach-inspiration" data-id="${b.id}" aria-label="Fotos e links de ${esc(b.title)}">${pics.length ? pics.map(f => `<span><img alt="" data-thumb="inspirations|${b.id}|${f.id}"></span>`).join('') : `<span class="insp-empty">${icon('plus')}Adicionar fotos</span>`}</button>
-    <div class="insp-body"><div class="insp-title"><h3>${esc(b.title)}</h3><div class="row-actions"><button data-action="edit-inspiration" data-id="${b.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-inspiration" data-id="${b.id}" aria-label="Excluir">${icon('trash')}</button></div></div>
-      <small>${n} ${n === 1 ? 'foto' : 'fotos e arquivos'} · ${l} ${l === 1 ? 'link' : 'links'}</small>
-      ${b.notes ? `<p>${esc(b.notes)}</p>` : ''}
+  <div class="insp-grid">${data.inspirations.map(b => { const pics = cover(b), n = inspPhotos(b).length; return `<article class="card insp-card">
+    <button type="button" class="insp-mosaic count-${pics.length}" data-insp-open="${b.id}" aria-label="Abrir o mural ${esc(b.title)}">${pics.length ? pics.map(f => `<span><img alt="" data-thumb="inspirations|${b.id}|${f.id}"></span>`).join('') : `<span class="insp-empty">${icon('plus')}Adicionar fotos</span>`}</button>
+    <div class="insp-body"><div class="insp-title"><button type="button" class="insp-name" data-insp-open="${b.id}"><h3>${esc(b.title)}</h3></button><div class="row-actions"><button data-action="edit-inspiration" data-id="${b.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-inspiration" data-id="${b.id}" aria-label="Excluir">${icon('trash')}</button></div></div>
+      <small>${n} ${n === 1 ? 'foto' : 'fotos'}</small>
       ${b.colors?.length ? `<div class="insp-colors">${b.colors.map(c => `<span style="background:${esc(c)}" title="${esc(c)}"></span>`).join('')}</div>` : ''}
-      ${l ? `<ul class="dream-links">${b.links.slice(0, 3).map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${icon('link')}${esc(x.title || x.url)}</a></li>`).join('')}</ul>` : ''}
     </div></article>`; }).join('')}</div>`;
+}
+function renderInspBoard(b) {
+  const pics = inspPhotos(b), others = (b.files || []).filter(f => !f.type.startsWith('image/')), links = b.links || [];
+  return `<div class="pin-board">
+    <div class="ios-nav"><button type="button" class="ios-back" data-insp-back>‹ Inspirações</button><span class="ios-nav-actions"><button type="button" class="ios-link" data-action="edit-inspiration" data-id="${b.id}">Editar mural</button></span></div>
+    <h1 class="ios-title">${esc(b.title)}</h1>
+    <p class="ios-count">${pics.length} ${pics.length === 1 ? 'foto' : 'fotos'}${links.length ? ` · ${links.length} ${links.length === 1 ? 'link' : 'links'}` : ''}</p>
+    ${b.notes ? `<p class="pin-notes">${esc(b.notes)}</p>` : ''}
+    ${b.colors?.length ? `<div class="insp-colors pin-colors">${b.colors.map(c => `<span style="background:${esc(c)}" title="${esc(c)}"></span>`).join('')}</div>` : ''}
+    <div class="pin-actions"><label class="button button-primary pin-upload">${icon('plus')}<span id="pin-upload-label">Adicionar fotos</span><input type="file" id="pin-upload" multiple accept="image/*" hidden></label><button type="button" class="button button-secondary" data-action="attach-inspiration" data-id="${b.id}">${icon('link')}Links e arquivos</button></div>
+    ${pics.length ? `<div class="pin-grid">${pics.map((f, i) => `<button type="button" class="pin" data-pin="${i}" aria-label="Ver foto ${i + 1} em tela cheia"><img alt="" data-thumb="inspirations|${b.id}|${f.id}"></button>`).join('')}</div>` : `<label class="pin-empty" for="pin-upload">${icon('plus')}<strong>Nenhuma foto ainda</strong><span>Toque para adicionar as primeiras inspirações deste mural.</span></label>`}
+    ${links.length || others.length ? `<h3 class="ios-group-title">Links e arquivos</h3><ul class="dream-links pin-links">${links.map(x => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${icon('link')}${esc(x.title || x.url)}</a></li>`).join('')}${others.map(f => `<li><button type="button" class="text-button" data-insp-file="${f.id}">${icon('note')}${esc(f.name)}</button></li>`).join('')}</ul>` : ''}
+  </div>`;
+}
+function bindInspirations(page) {
+  if (currentPage !== 'inspiracoes') return;
+  page.querySelectorAll('[data-insp-open]').forEach(b => b.addEventListener('click', () => { inspOpenId = b.dataset.inspOpen; render(); window.scrollTo(0, 0); }));
+  page.querySelector('[data-insp-back]')?.addEventListener('click', () => { inspOpenId = null; render(); });
+  const board = inspOpenId && data.inspirations.find(b => b.id === inspOpenId);
+  if (!board) return;
+  const removePhoto = file => { board.files = (board.files || []).filter(f => f.id !== file.id); attachCache.delete(file.id); deleteAttachmentParts(file); save('Foto excluída.', false); render(); };
+  page.querySelectorAll('[data-pin]').forEach(b => b.addEventListener('click', () => openLightbox(inspPhotos(board), Number(b.dataset.pin), removePhoto)));
+  page.querySelectorAll('[data-insp-file]').forEach(b => b.addEventListener('click', () => { const f = (board.files || []).find(x => x.id === b.dataset.inspFile); if (f) openFile(f); }));
+  $('#pin-upload')?.addEventListener('change', async e => {
+    const list = [...e.target.files]; if (!list.length) return;
+    const label = $('#pin-upload-label');
+    for (const [i, file] of list.entries()) {
+      if (label) label.textContent = `Enviando ${i + 1} de ${list.length}...`;
+      try { await uploadAttachment(board, file); save(); }
+      catch (error) { console.error(error); notify(error.userMessage || 'Não foi possível enviar a foto. Confira a conexão.'); }
+    }
+    notify(list.length === 1 ? 'Foto adicionada.' : 'Fotos adicionadas.'); render();
+  });
 }
 function renderCeremonial() {
   const ceremonial = [...data.ceremonial].sort((a, b) => a.time.localeCompare(b.time)), done = ceremonial.filter(item => item.status === 'Concluído').length;
-  return `${heading('DIA DO CASAMENTO', 'Cerimonial do casamento.', 'Sequência operacional para conduzir o dia com segurança.', '<button class="button button-secondary" data-action="export-ceremonial"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar PDF</button><button class="button button-primary" data-action="add-ceremonial"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar horário</button>')}<div class="summary-row"><span class="summary-chip">Horários <strong>${ceremonial.length}</strong></span><span class="summary-chip">Concluídos <strong>${done}</strong></span><span class="summary-chip">A fazer <strong>${ceremonial.length - done}</strong></span><span class="summary-chip">Início da cerimônia <strong>${esc(data.wedding.time || '11:30')}</strong></span></div>
+  return `<div class="summary-row"><span class="summary-chip">Horários <strong>${ceremonial.length}</strong></span><span class="summary-chip">Concluídos <strong>${done}</strong></span><span class="summary-chip">A fazer <strong>${ceremonial.length - done}</strong></span><span class="summary-chip">Início da cerimônia <strong>${esc(data.wedding.time || '11:30')}</strong></span></div>
   <article class="card ceremonial-card">${ceremonial.length ? ceremonial.map(item => `<div class="ceremonial-row ${item.status === 'Concluído' ? 'is-complete' : ''}"><time>${esc(item.time)}</time><span class="ceremonial-dot"></span><div><strong>${esc(item.title)}${item.track === 'Noiva' || item.track === 'Noivo' ? ` <em class="track-tag track-${slugOf(item.track)}">${item.track}</em>` : ''}</strong><p>${esc(item.details || 'Sem observações')}</p><small>Responsável: ${esc(item.responsible || 'A definir')}</small></div><input class="supply-check ceremonial-check" type="checkbox" data-ceremonial-check="${item.id}" ${item.status === 'Conclu\u00eddo' ? 'checked' : ''} aria-label="Marcar ${esc(item.title)} como concluida"><div class="row-actions"><button data-action="edit-ceremonial" data-id="${item.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-ceremonial" data-id="${item.id}" aria-label="Excluir">${icon('trash')}</button></div></div>`).join('') : empty('Adicione os horários do dia do casamento.')}</article>`;
 }
 function renderChecklist() {
-  const done = data.supplies.filter(s => s.status === 'No Local').length;
+  const done = data.supplies.filter(s => s.status === 'Comprado').length;
   const allCategories = [...new Set([...checklistCategories, ...data.supplies.map(s => s.category).filter(Boolean)])];
-  return `${heading('PREPARAR COM CARINHO', 'O que levar.', 'Uma lista compartilhada para cada item chegar ao lugar certo.', '<button class="button button-secondary" data-action="export-checklist"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar checklist PDF</button><button class="button button-secondary" data-action="import-supplies"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></svg>Importar TXT</button><button class="button button-primary" data-action="add-supply"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar item</button>')}<div class="summary-row"><span class="summary-chip">Itens no checklist <strong>${data.supplies.length}</strong></span><span class="summary-chip">Já no local <strong>${done}</strong></span><span class="summary-chip">Em andamento <strong>${data.supplies.filter(s => ['Comprado', 'No Carro'].includes(s.status)).length}</strong></span></div>
-  <section class="check-categories">${allCategories.map(cat => { const items = data.supplies.filter(s => s.category === cat); return `<article class="card check-card"><header class="check-head"><h3>${esc(cat)}</h3><span>${items.filter(i => i.status === 'No Local').length} / ${items.length} no local</span></header><div class="check-items">${items.length ? items.map(s => `<div class="check-item ${s.status === 'No Local' ? 'is-complete' : ''}"><span class="task-text">${esc(s.name)}${s.quantity ? `<span class="person-sub">${esc(s.quantity)}</span>` : ''}</span><div class="check-actions"><label class="supply-check-label"><input class="supply-check" type="checkbox" data-supply-check="${s.id}" ${s.status === 'No Local' ? 'checked' : ''} aria-label="Marcar ${esc(s.name)} como no local"><span>No local</span></label><select class="status-select" data-supply-status="${s.id}" aria-label="Status de ${esc(s.name)}">${checklistStatuses.map(st => `<option ${s.status === st ? 'selected' : ''}>${st}</option>`).join('')}</select><div class="row-actions"><button data-action="edit-supply" data-id="${s.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-supply" data-id="${s.id}" aria-label="Excluir">${icon('trash')}</button></div></div></div>`).join('') : empty('Nenhum item nesta categoria.')}</div></article>`; }).join('')}</section>`;
+  return `${heading('PREPARAR COM CARINHO', 'O que levar.', 'Uma lista compartilhada para cada item chegar ao lugar certo.', '<button class="button button-secondary" data-action="export-checklist"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar checklist PDF</button><button class="button button-secondary" data-action="import-supplies"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V5M7 10l5-5 5 5M5 20h14"/></svg>Importar TXT</button><button class="button button-primary" data-action="add-supply"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Adicionar item</button>')}<div class="summary-row"><span class="summary-chip">Itens no checklist <strong>${data.supplies.length}</strong></span><span class="summary-chip">Comprados <strong>${done}</strong></span><span class="summary-chip">Pendentes <strong>${data.supplies.length - done}</strong></span></div>
+  <section class="check-categories">${allCategories.map(cat => { const items = data.supplies.filter(s => s.category === cat); return `<article class="card check-card"><header class="check-head"><h3>${esc(cat)}</h3><span>${items.filter(i => i.status === 'Comprado').length} / ${items.length} comprados</span></header><div class="check-items">${items.length ? items.map(s => `<div class="check-item ${s.status === 'Comprado' ? 'is-complete' : ''}"><span class="task-text">${esc(s.name)}${s.quantity ? `<span class="person-sub">${esc(s.quantity)}</span>` : ''}</span><div class="check-actions"><label class="supply-check-label"><input class="supply-check" type="checkbox" data-supply-check="${s.id}" ${s.status === 'Comprado' ? 'checked' : ''} aria-label="Marcar ${esc(s.name)} como comprado"><span>Comprado</span></label><div class="row-actions"><button data-action="edit-supply" data-id="${s.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-supply" data-id="${s.id}" aria-label="Excluir">${icon('trash')}</button></div></div></div>`).join('') : empty('Nenhum item nesta categoria.')}</div></article>`; }).join('')}</section>`;
 }
 function renderTimeline() {
   const today = todayIso(), wedding = data.wedding.date, days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
@@ -692,8 +887,8 @@ function renderTimeline() {
   const label = `${fmt(weekStart, sameMonth ? { day: 'numeric' } : { day: 'numeric', month: 'short' })} – ${fmt(days[6], { day: 'numeric', month: 'short', year: 'numeric' })}`;
   return `${heading('PLANEJAMENTO', 'Cronograma.', 'Organize a semana, arraste as tarefas entre os dias e guarde em Prioridades o que ainda não tem data.', `<button class="button button-secondary" data-action="generate-checklist">${icon('check')}Checklist do casamento</button>` + '<button class="button button-secondary" data-action="export-timeline"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>Exportar PDF</button><button class="button button-primary" data-action="add-task"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nova tarefa</button>')}
   <div class="summary-row"><span class="summary-chip">A fazer <strong>${open.length}</strong></span><span class="summary-chip">Concluídas <strong>${data.tasks.length - open.length}</strong></span><span class="summary-chip">Prioridades <strong>${priorities.length}</strong></span>${overdue.length ? `<span class="summary-chip is-late">Atrasadas <strong>${overdue.length}</strong></span>` : ''}</div>
-  <div class="custom-tabs view-tabs" role="tablist"><button type="button" role="tab" data-view="semana" aria-selected="${timelineView === 'semana'}">Semana</button><button type="button" role="tab" data-view="quadro" aria-selected="${timelineView === 'quadro'}">Quadro</button><button type="button" role="tab" data-view="mes" aria-selected="${timelineView === 'mes'}">Mês a mês</button><button type="button" role="tab" data-view="pessoas" aria-selected="${timelineView === 'pessoas'}">Por pessoa</button></div>
-  ${timelineView === 'quadro' ? renderBoard() : timelineView === 'mes' ? renderMonths() : timelineView === 'pessoas' ? renderPeople() : `<div class="planner-layout">
+  <div class="custom-tabs view-tabs" role="tablist"><button type="button" role="tab" data-view="semana" aria-selected="${timelineView === 'semana'}">Semana</button><button type="button" role="tab" data-view="mes" aria-selected="${timelineView === 'mes'}">Mensal</button><button type="button" role="tab" data-view="pessoas" aria-selected="${timelineView === 'pessoas'}">Por pessoa</button></div>
+  ${timelineView === 'mes' ? renderMonths() : timelineView === 'pessoas' ? renderPeople() : `<div class="planner-layout">
     <section class="card week-card">
       <div class="week-bar">
         <div class="week-nav"><button type="button" class="icon-button" data-week="-1" aria-label="Semana anterior">‹</button><h2 class="week-label">${esc(label)}</h2><button type="button" class="icon-button" data-week="1" aria-label="Próxima semana">›</button></div>
@@ -711,7 +906,6 @@ function renderTimeline() {
     </aside>
   </div>`}`;
 }
-// Quadro estilo Trello: uma coluna por mês até o casamento; arrastar o cartão muda o prazo.
 /* Tarefas por pessoa e lembretes na agenda ------------------------------------ */
 const daysUntil = value => Math.round((fromIso(value) - fromIso(todayIso())) / 864e5);
 function deadlineOf(t) {
@@ -727,18 +921,21 @@ function deadlineOf(t) {
 // Tarefas em aberto com prazo vencido ou acabando (até 3 dias).
 const urgentTasks = () => data.tasks.filter(t => t.status !== 'Concluído' && t.date && daysUntil(t.date) <= 3);
 const NOBODY = 'Sem responsável';
+// Lixeira das linhas de tarefa (Mensal e Por pessoa); a confirmação é a mesma da aba Semana (delete-task).
+const taskDeleteButton = t => `<button type="button" class="row-delete" data-action="delete-task" data-id="${t.id}" aria-label="Excluir ${esc(t.title)}" title="Excluir tarefa">${icon('trash')}</button>`;
 function renderPeople() {
   const groups = new Map();
   data.tasks.forEach(t => { const who = (t.responsible || '').trim() || NOBODY; if (!groups.has(who)) groups.set(who, []); groups.get(who).push(t); });
   const score = list => list.filter(t => t.status !== 'Concluído' && t.date && daysUntil(t.date) < 0).length * 100 + list.filter(t => t.status !== 'Concluído' && t.date && daysUntil(t.date) >= 0 && daysUntil(t.date) <= 7).length;
   const people = [...groups.keys()].sort((a, b) => (a === NOBODY) - (b === NOBODY) || score(groups.get(b)) - score(groups.get(a)) || a.localeCompare(b));
   const canShare = typeof navigator.canShare === 'function';
-  const row = t => { const d = deadlineOf(t); return `<li class="${t.status === 'Concluído' ? 'is-done' : ''}"><input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'Concluído' ? 'checked' : ''} aria-label="Concluir ${esc(t.title)}"><button type="button" class="month-task" data-action="edit-task" data-id="${t.id}">${esc(t.title)}${t.time ? ` <small>${esc(t.time)}</small>` : ''}</button><span class="deadline ${d.cls}">${esc(d.text)}</span></li>`; };
+  // Arrastar a tarefa para o cartão de outra pessoa troca o responsável (mouse pela linha; toque pela alça ⋮⋮).
+  const row = t => { const d = deadlineOf(t); return `<li class="is-draggable ${t.status === 'Concluído' ? 'is-done' : ''}" data-person-task="${t.id}"><span class="drag-handle" aria-hidden="true" title="Arraste para outra pessoa">⋮⋮</span><input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'Concluído' ? 'checked' : ''} aria-label="Concluir ${esc(t.title)}"><button type="button" class="month-task" data-action="edit-task" data-id="${t.id}">${esc(t.title)}${t.time ? ` <small>${esc(t.time)}</small>` : ''}</button><span class="deadline ${d.cls}">${esc(d.text)}</span>${taskDeleteButton(t)}</li>`; };
   const card = who => {
     const list = groups.get(who), open = list.filter(t => t.status !== 'Concluído').sort(byTaskOrder), done = list.filter(t => t.status === 'Concluído');
     const late = open.filter(t => t.date && daysUntil(t.date) < 0).length, soon = open.filter(t => t.date && daysUntil(t.date) >= 0 && daysUntil(t.date) <= 7).length, dated = open.filter(t => t.date).length;
-    return `<section class="card person-card ${late ? 'is-late' : ''}">
-      <header class="person-head"><div><h3>${esc(who)}</h3><p>${open.length} ${open.length === 1 ? 'tarefa' : 'tarefas'} a fazer${late ? ` · <b class="is-late">${late} atrasada${late > 1 ? 's' : ''}</b>` : ''}${soon ? ` · <b>${soon} com prazo acabando</b>` : ''}</p></div>${who === NOBODY ? '' : `<button type="button" class="icon-button" data-add-task-for="${esc(who)}" aria-label="Nova tarefa para ${esc(who)}">${icon('plus')}</button>`}</header>
+    return `<section class="card person-card ${late ? 'is-late' : ''}" data-person-drop="${esc(who === NOBODY ? '' : who)}">
+      <header class="person-head"><div><h3>${esc(who)}</h3><p>${open.length} ${open.length === 1 ? 'tarefa' : 'tarefas'} a fazer${late ? ` · <b class="is-late">${late} atrasada${late > 1 ? 's' : ''}</b>` : ''}${soon ? ` · <b>${soon} com prazo acabando</b>` : ''}</p></div>${who === NOBODY ? '' : `<span class="person-tools"><button type="button" class="icon-button" data-add-task-for="${esc(who)}" aria-label="Nova tarefa para ${esc(who)}" title="Nova tarefa para ${esc(who)}">${icon('plus')}</button><button type="button" class="icon-button" data-remove-person="${esc(who)}" aria-label="Excluir ${esc(who)} dos responsáveis" title="Excluir dos responsáveis">${icon('trash')}</button></span>`}</header>
       <ul class="month-list">${open.map(row).join('') || '<li class="person-empty">Nada pendente ♡</li>'}</ul>
       ${done.length ? `<details class="priority-done"><summary>Concluídas · ${done.length}</summary><ul class="month-list">${done.map(row).join('')}</ul></details>` : ''}
       ${dated ? `<div class="person-actions"><button type="button" class="button button-secondary button-sm" data-ics="${esc(who)}">${icon('calendar')}Na agenda</button>${canShare && who !== NOBODY ? `<button type="button" class="button button-secondary button-sm" data-ics-share="${esc(who)}">${icon('share')}Enviar para ${esc(who.split(' ')[0])}</button>` : ''}</div>` : ''}
@@ -787,21 +984,6 @@ function setNavBadge(page, n, title) {
   if (!badge) { badge = Object.assign(document.createElement('b'), { className: 'nav-badge' }); item.append(badge); }
   badge.textContent = n; badge.title = title(n);
 }
-function renderBoard() {
-  const today = todayIso(), current = today.slice(0, 7), wedding = data.wedding.date;
-  const dated = data.tasks.filter(t => t.date);
-  const last = [wedding?.slice(0, 7), ...dated.map(t => t.date.slice(0, 7))].filter(Boolean).sort().pop() || current;
-  const months = [];
-  for (let d = fromIso(`${current}-01`); isoDate(d).slice(0, 7) <= (last > current ? last : current); d.setMonth(d.getMonth() + 1)) months.push(isoDate(d).slice(0, 7));
-  const card = t => { const done = t.status === 'Concluído', late = !done && t.date && t.date < today; return `<article class="task-card board-card prio-${slugOf(t.priority || 'Média')} ${done ? 'is-done' : ''} ${t.status === 'Em Andamento' ? 'is-doing' : ''}" draggable="true" data-task-id="${t.id}"><input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${done ? 'checked' : ''} aria-label="Concluir ${esc(t.title)}"><button type="button" class="task-card-body" data-action="edit-task" data-id="${t.id}"><span class="task-card-title">${esc(t.title)}</span><span class="board-meta">${t.date ? `<span class="${late ? 'is-late' : ''}">${esc(shortDate(t.date))}${t.time ? ` · ${esc(t.time)}` : ''}</span>` : '<span>Sem data</span>'}${badge(t.status)}</span>${t.responsible ? `<span class="task-card-who">${icon('users')}${esc(t.responsible)}</span>` : ''}</button></article>`; };
-  const column = (key, title, tag, list, drop) => `<section class="board-col ${key === 'late' ? 'is-late' : ''} ${key === current ? 'is-current' : ''} ${wedding && key === wedding.slice(0, 7) ? 'is-wedding' : ''}" ${drop !== null ? `data-drop-month="${drop}"` : ''}><header class="board-head"><div><h3>${esc(title)}</h3>${tag ? `<span>${tag}</span>` : ''}</div><b>${list.filter(t => t.status !== 'Concluído').length}</b></header><div class="board-list">${list.map(card).join('') || '<p class="priority-empty">Arraste tarefas para cá.</p>'}</div>${drop !== null ? `<button type="button" class="week-add" data-add-month="${drop}">${icon('plus')}<span>Tarefa</span></button>` : ''}</section>`;
-  const late = dated.filter(t => t.status !== 'Concluído' && t.date < today).sort(byTaskOrder);
-  const byMonth = m => dated.filter(t => t.date.slice(0, 7) === m && !(t.status !== 'Concluído' && t.date < today)).sort((a, b) => (a.status === 'Concluído') - (b.status === 'Concluído') || byTaskOrder(a, b));
-  const undated = data.tasks.filter(t => !t.date).sort((a, b) => (a.status === 'Concluído') - (b.status === 'Concluído') || priorityRank(a) - priorityRank(b));
-  const monthTag = m => { if (wedding && m === wedding.slice(0, 7)) return 'Mês do casamento ♡'; if (m === current) return 'Este mês'; if (!wedding) return ''; const diff = (Number(wedding.slice(0, 4)) - Number(m.slice(0, 4))) * 12 + Number(wedding.slice(5, 7)) - Number(m.slice(5)); return diff > 0 ? `${diff} ${diff === 1 ? 'mês' : 'meses'} antes` : ''; };
-  return `<p class="field-hint board-hint">Arraste os cartões entre os meses para mudar o prazo (no celular, toque no cartão e mude a data). A coluna Atrasadas mostra o que já passou da data.</p>
-  <div class="board">${late.length ? column('late', 'Atrasadas', 'Passou da data', late, null) : ''}${months.map(m => column(m, fromIso(`${m}-01`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase()), monthTag(m), byMonth(m), m)).join('')}${column('nodate', 'Sem data', 'Prioridades', undated, '')}</div>`;
-}
 function renderMonths() {
   const today = todayIso(), wedding = data.wedding.date, current = today.slice(0, 7);
   const items = checklist(data).filter(i => !i.done && !i.added);
@@ -810,24 +992,217 @@ function renderMonths() {
   const months = [];
   for (let d = fromIso(`${current}-01`); isoDate(d).slice(0, 7) <= (last > current ? last : current); d.setMonth(d.getMonth() + 1)) months.push(isoDate(d).slice(0, 7));
   const late = dated.filter(t => t.status !== 'Concluído' && t.date.slice(0, 7) < current).sort(byTaskOrder);
-  const taskRow = t => `<li class="${t.status === 'Concluído' ? 'is-done' : ''}"><input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'Concluído' ? 'checked' : ''} aria-label="Concluir ${esc(t.title)}"><button type="button" class="month-task" data-action="edit-task" data-id="${t.id}">${esc(t.title)}</button><span class="month-date">${esc(shortDate(t.date))}</span></li>`;
+  // Cada tarefa pode ser arrastada para outro mês: com o mouse pela linha toda; no celular/tablet pela alça ⋮⋮.
+  const taskRow = t => `<li class="is-draggable ${t.status === 'Concluído' ? 'is-done' : ''}" data-month-task="${t.id}"><span class="drag-handle" aria-hidden="true" title="Arraste para outro mês">⋮⋮</span><input type="checkbox" class="task-check" data-task-toggle="${t.id}" ${t.status === 'Concluído' ? 'checked' : ''} aria-label="Concluir ${esc(t.title)}"><button type="button" class="month-task" data-action="edit-task" data-id="${t.id}">${esc(t.title)}</button><span class="month-date">${esc(shortDate(t.date))}</span>${taskDeleteButton(t)}</li>`;
   const suggestionRow = i => `<li class="is-suggestion"><span class="sugg-mark" aria-hidden="true">✦</span><span class="month-task">${esc(i.title)}${i.late ? ' <b>· atrasada</b>' : ''}</span><button type="button" class="text-button" data-add-suggestion="${i.key}">Adicionar</button></li>`;
   const monthCard = m => {
     const tasks = dated.filter(t => t.date.slice(0, 7) === m).sort(byTaskOrder), done = tasks.filter(t => t.status === 'Concluído').length;
     const sugg = items.filter(i => (i.due.slice(0, 7) < current ? current : i.due.slice(0, 7)) === m);
     const diff = (Number(m.slice(0, 4)) - Number(wedding?.slice(0, 4) || 0)) * 12 + Number(m.slice(5)) - Number(wedding?.slice(5, 7) || 0);
     const tag = wedding && m === wedding.slice(0, 7) ? 'Mês do casamento ♡' : m === current ? 'Este mês' : wedding && diff < 0 ? `${-diff} ${diff === -1 ? 'mês' : 'meses'} antes` : '';
-    return `<section class="card month-card ${m === current ? 'is-current' : ''} ${wedding && m === wedding.slice(0, 7) ? 'is-wedding' : ''}"><header class="month-head"><div><h3>${esc(fromIso(`${m}-01`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase()))}</h3>${tag ? `<span>${tag}</span>` : ''}</div><small>${done}/${tasks.length}</small></header>${tasks.length ? `<div class="mini-track"><span style="width:${Math.round(done / tasks.length * 100)}%"></span></div>` : ''}<ul class="month-list">${tasks.map(taskRow).join('')}${sugg.map(suggestionRow).join('')}</ul>${!tasks.length && !sugg.length ? '<p class="priority-empty">Nada marcado neste mês.</p>' : ''}</section>`;
+    return `<section class="card month-card ${m === current ? 'is-current' : ''} ${wedding && m === wedding.slice(0, 7) ? 'is-wedding' : ''}" data-month-drop="${m}"><header class="month-head"><div><h3>${esc(fromIso(`${m}-01`).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' }).replace(/^./, c => c.toUpperCase()))}</h3>${tag ? `<span>${tag}</span>` : ''}</div><small>${done}/${tasks.length}</small></header>${tasks.length ? `<div class="mini-track"><span style="width:${Math.round(done / tasks.length * 100)}%"></span></div>` : ''}<ul class="month-list">${tasks.map(taskRow).join('')}${sugg.map(suggestionRow).join('')}</ul>${!tasks.length && !sugg.length ? '<p class="priority-empty">Nada marcado neste mês.</p>' : ''}</section>`;
   };
   return `${items.length ? `<section class="notice-card"><div><strong>A cerimonialista virtual sugeriu ${items.length} ${items.length === 1 ? 'etapa' : 'etapas'}</strong><p>Pelo seu ${esc((data.wedding.style || 'casamento').toLowerCase())} e pela data${wedding ? ` (${esc(dateLabel(wedding))})` : ''}, organizadas mês a mês. As marcadas com ✦ ainda não estão no cronograma.</p></div><button type="button" class="button button-primary" data-action="generate-checklist">Adicionar todas</button></section>` : ''}
+  <p class="field-hint month-hint">Arraste as tarefas de um mês para outro para mudar o prazo. No celular e no tablet, segure a alça ⋮⋮ e arraste.</p>
   ${late.length ? `<section class="card month-card is-late"><header class="month-head"><div><h3>Atrasadas</h3><span>De meses anteriores</span></div><small>${late.length}</small></header><ul class="month-list">${late.map(taskRow).join('')}</ul></section>` : ''}
   <div class="month-grid">${months.map(monthCard).join('')}</div>`;
 }
+/* Anotações no estilo do app Notas do celular: pastas → lista da pasta → anotação aberta ---------------- */
+// noteFolder: null = tela das pastas; ALL_NOTES = todas; texto = nome da pasta.
+// Toda anotação fica numa pasta de verdade (data.noteFolders), e qualquer pasta pode ser renomeada ou excluída.
+// "Notas" é só o nome que a primeira pasta recebe quando não existe nenhuma.
+const ALL_NOTES = '*', DEFAULT_FOLDER = 'Notas';
+let noteFolder = null, openNoteId = null, noteSearch = '', noteViewportOff = null;
+const noteFolderName = f => (f === ALL_NOTES ? 'Todas as anotações' : f || DEFAULT_FOLDER);
+// Pasta para uma anotação nova quando não há pasta aberta: a primeira da lista (cria "Notas" se não houver nenhuma).
+function ensureNoteFolder() { if (!data.noteFolders.length) data.noteFolders.push(DEFAULT_FOLDER); return data.noteFolders[0]; }
+const noteText = html => new DOMParser().parseFromString(sanitizeNoteHtml(html || ''), 'text/html').body.textContent.replace(/\s+/g, ' ').trim();
+const notesIn = f => data.notes.filter(n => f === ALL_NOTES || n.folder === f);
+const isBlankNote = n => !String(n.title || '').trim() && !noteText(n.content);
+function noteSection(value) {
+  const d = new Date(value || 0), now = new Date();
+  if (!value || Number.isNaN(d.getTime())) return 'Mais antigas';
+  const days = (now - d) / 864e5;
+  if (d.toDateString() === now.toDateString()) return 'Hoje';
+  if (days < 7) return 'Últimos 7 dias';
+  if (days < 30) return 'Últimos 30 dias';
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString('pt-BR', { month: 'long' }).replace(/^./, c => c.toUpperCase());
+  return String(d.getFullYear());
+}
+function noteWhen(value) {
+  const d = new Date(value || 0), now = new Date();
+  if (!value || Number.isNaN(d.getTime())) return '';
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if ((now - d) / 864e5 < 7) return d.toLocaleDateString('pt-BR', { weekday: 'long' });
+  return d.toLocaleDateString('pt-BR');
+}
 function renderNotes() {
-  const notes = [...data.notes].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-  const action = '<button class="button button-primary" data-action="add-note"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nova anotação</button>';
-  return `${heading('SUAS IDEIAS', 'Anotações.', 'Guarde ideias, lembretes e detalhes importantes do planejamento.', action)}
-  <section class="notes-grid">${notes.length ? notes.map(note => `<article class="card note-card"><div class="note-card-head"><span class="note-card-icon" aria-hidden="true">${icon('note')}</span><div class="row-actions"><button data-action="edit-note" data-id="${esc(note.id)}" aria-label="Editar anotação">${icon('edit')}</button><button data-action="delete-note" data-id="${esc(note.id)}" aria-label="Excluir anotação">${icon('trash')}</button></div></div><h2>${esc(note.title)}</h2><div class="note-content">${renderNoteContent(note.content)}</div><small>${note.updatedAt ? `Atualizada em ${new Date(note.updatedAt).toLocaleDateString('pt-BR')}` : 'Anotação'}</small></article>`).join('') : `<article class="card notes-empty"><span class="empty-mark" aria-hidden="true">${icon('note')}</span><h2>Nenhuma anotação por enquanto</h2><p>Crie uma anotação para registrar ideias e lembretes do casamento.</p><button class="button button-secondary" data-action="add-note"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Criar primeira anotação</button></article>`}</section>`;
+  const note = openNoteId && data.notes.find(n => n.id === openNoteId);
+  if (openNoteId && !note) openNoteId = null;
+  if (note) return renderNoteView(note);
+  data.notes = data.notes.filter(n => !isBlankNote(n)); // anotação aberta e largada em branco não fica na lista
+  const head = heading('SUAS IDEIAS', 'Anotações.', 'Ideias, lembretes e detalhes do casamento, separados por pasta.', `<button class="button button-primary" type="button" data-note-new>${icon('compose')}Nova anotação</button>`);
+  const search = `<label class="ios-search">${icon('search')}<input id="note-search" type="search" placeholder="Buscar" value="${esc(noteSearch)}" autocomplete="off"></label>`;
+  const more = (attr, id, label) => `<button type="button" class="ios-row-more" ${attr}="${esc(id)}" aria-label="Opções de ${esc(label)}" title="Renomear, mover ou excluir">⋯</button>`;
+  const row = (n, showFolder) => { const preview = noteText(n.content), title = n.title || preview.slice(0, 60) || 'Nova anotação'; return `<div class="ios-row ios-note-row"><button type="button" class="ios-row-open" data-note-open="${esc(n.id)}"><span class="ios-row-main"><strong>${esc(title)}</strong><span class="ios-row-sub"><b>${esc(noteWhen(n.updatedAt))}</b> ${esc(preview.slice(0, 90) || 'Sem texto adicional')}</span>${showFolder ? `<span class="ios-row-folder">${icon('folder')}${esc(noteFolderName(n.folder))}</span>` : ''}</span></button>${more('data-note-more', n.id, title)}</div>`; };
+  const grouped = (list, showFolder) => {
+    const sorted = [...list].sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')), sections = [];
+    sorted.forEach(n => { const s = noteSection(n.updatedAt); if (sections.at(-1)?.title !== s) sections.push({ title: s, items: [] }); sections.at(-1).items.push(n); });
+    return sections.map(s => `<h3 class="ios-group-title">${esc(s.title)}</h3><div class="ios-group">${s.items.map(n => row(n, showFolder)).join('')}</div>`).join('');
+  };
+  const q = normalizeKey(noteSearch), match = n => !q || normalizeKey(`${n.title} ${noteText(n.content)}`).includes(q);
+  if (noteFolder === null) {
+    if (q) { const found = data.notes.filter(match); return `${head}<div class="ios-notes">${search}${found.length ? grouped(found, true) : '<p class="ios-empty">Nenhuma anotação encontrada.</p>'}</div>`; }
+    const folderRow = (f, label) => `<div class="ios-row ios-folder-row"><button type="button" class="ios-row-open" data-note-folder="${esc(f)}"><span class="ios-folder-icon">${icon('folder')}</span><span class="ios-row-main"><strong>${esc(label)}</strong></span><span class="ios-row-count">${notesIn(f).length}</span><span class="ios-chevron" aria-hidden="true">›</span></button>${f === ALL_NOTES ? '' : more('data-folder-more', f, label)}</div>`;
+    return `${head}<div class="ios-notes">${search}<h3 class="ios-group-title">Pastas</h3><div class="ios-group">${folderRow(ALL_NOTES, 'Todas as anotações')}${data.noteFolders.map(f => folderRow(f, f)).join('')}</div><button type="button" class="ios-link" data-note-new-folder>${icon('folderPlus')}Nova pasta</button></div>`;
+  }
+  const list = notesIn(noteFolder).filter(match), custom = noteFolder !== ALL_NOTES;
+  return `<div class="ios-notes ios-notes-list">
+    <div class="ios-nav"><button type="button" class="ios-back" data-note-back="folders">‹ Pastas</button><span class="ios-nav-actions">${custom ? `<button type="button" class="ios-link" data-folder-rename="${esc(noteFolder)}">Renomear</button><button type="button" class="ios-link is-danger" data-folder-delete="${esc(noteFolder)}">Excluir pasta</button>` : ''}</span></div>
+    <h1 class="ios-title">${esc(noteFolderName(noteFolder))}</h1><p class="ios-count">${notesIn(noteFolder).length} ${notesIn(noteFolder).length === 1 ? 'anotação' : 'anotações'}</p>
+    ${search}
+    ${list.length ? grouped(list, noteFolder === ALL_NOTES) : `<p class="ios-empty">${q ? 'Nenhuma anotação encontrada.' : 'Nenhuma anotação nesta pasta.'}</p>`}
+    <button type="button" class="ios-compose" data-note-new aria-label="Nova anotação" title="Nova anotação">${icon('compose')}</button>
+  </div>`;
+}
+function renderNoteView(note) {
+  const when = note.updatedAt ? new Date(note.updatedAt).toLocaleString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' }).replace(',', ' às') : '';
+  const back = noteFolder === null ? 'Pastas' : noteFolderName(noteFolder);
+  const tool = (cmd, label, html) => `<button type="button" data-note-cmd="${cmd}" aria-label="${label}" title="${label}">${html}</button>`;
+  // Tela cheia como uma folha em branco; a formatação, a pasta e a lixeira ficam no menu flutuante de baixo.
+  return `<div class="ios-note-view" role="dialog" aria-modal="true" aria-label="Anotação">
+    <div class="ios-note-top"><button type="button" class="ios-back" data-note-close>‹ ${esc(back)}</button><button type="button" class="ios-link ios-done" data-note-close>OK</button></div>
+    <div class="ios-page">
+      <p class="ios-note-date">${when ? `${esc(when)} · ` : ''}<span class="ios-note-folder">${icon('folder')}<span id="note-folder-name">${esc(noteFolderName(note.folder || ''))}</span></span></p>
+      <input id="note-title" class="ios-note-title" value="${esc(note.title || '')}" placeholder="Título" autocomplete="off" aria-label="Título">
+      <div id="note-body" class="ios-note-body" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Texto da anotação" data-placeholder="Comece a escrever...">${sanitizeNoteHtml(note.content || '')}</div>
+    </div>
+    <div class="ios-note-bar" id="note-bar" role="toolbar" aria-label="Formatação e opções da anotação">
+      ${tool('bold', 'Negrito', '<strong>B</strong>')}${tool('italic', 'Itálico', '<em>I</em>')}${tool('underline', 'Sublinhado', '<u>U</u>')}${tool('strikeThrough', 'Riscado', '<s>S</s>')}${tool('insertUnorderedList', 'Lista', '<span aria-hidden="true">☰</span>')}${tool('createLink', 'Inserir link', '<span aria-hidden="true">🔗</span>')}
+      <span class="ios-bar-sep" aria-hidden="true"></span>
+      <label class="ios-bar-folder" title="Mover para outra pasta">${icon('folder')}<span class="ios-bar-label">Pasta</span><select id="note-folder" aria-label="Mover para a pasta">${data.noteFolders.map(f => `<option ${note.folder === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></label>
+      <button type="button" class="ios-bar-delete" data-note-delete aria-label="Excluir anotação" title="Excluir anotação">${icon('trash')}</button>
+    </div>
+  </div>`;
+}
+function newNote() {
+  const folder = noteFolder && noteFolder !== ALL_NOTES ? noteFolder : ensureNoteFolder();
+  const note = { id: uid('n'), title: '', content: '', folder, updatedAt: new Date().toISOString() };
+  data.notes.push(note); openNoteId = note.id;
+  if (currentPage !== 'anotacoes') setPage('anotacoes'); else render();
+  setTimeout(() => $('#note-title')?.focus(), 60);
+}
+function renameNoteFolder(old) {
+  openModal('Renomear pasta', field('name', 'Nome da pasta', old, 'text', null, true, { required: true }), values => {
+    const name = values.name.trim(); if (!name || name === old) return;
+    if (data.noteFolders.some(f => f !== old && normalizeKey(f) === normalizeKey(name))) { notify('Já existe uma pasta com esse nome.'); return; }
+    data.noteFolders = data.noteFolders.map(f => (f === old ? name : f)); data.notes.forEach(n => { if (n.folder === old) n.folder = name; });
+    if (noteFolder === old) noteFolder = name;
+    save('Pasta renomeada.', false);
+  });
+}
+// Excluir qualquer pasta: as anotações dela vão para outra pasta à escolha ou são apagadas junto.
+function deleteNoteFolder(old) {
+  const count = notesIn(old).length, others = data.noteFolders.filter(f => f !== old);
+  const body = !count ? '<p class="confirm-copy">A pasta está vazia.</p>'
+    : `<div class="field full"><label for="field-dest">O que fazer com ${count === 1 ? 'a anotação' : `as ${count} anotações`} desta pasta</label><select id="field-dest" name="dest">${others.map(f => `<option value="move:${esc(f)}">Mover para ${esc(f)}</option>`).join('')}<option value="delete">Apagar junto com a pasta</option></select></div>${others.length ? '' : '<p class="confirm-copy">Não há outra pasta para receber as anotações. Crie uma antes se quiser guardá-las.</p>'}`;
+  openModal(`Excluir a pasta ${old}?`, body, values => {
+    const dest = values.dest || 'delete';
+    if (dest === 'delete') data.notes = data.notes.filter(n => n.folder !== old);
+    else { const to = dest.slice(5); data.notes.forEach(n => { if (n.folder === old) n.folder = to; }); }
+    data.noteFolders = others;
+    if (noteFolder === old) noteFolder = null;
+    save(dest === 'delete' && count ? 'Pasta e anotações excluídas.' : 'Pasta excluída.', false);
+  });
+  $('#modal-submit').textContent = 'Excluir pasta'; $('#modal-submit').classList.add('button-danger');
+}
+// Opções de uma pasta (⋯): renomear ou excluir.
+function openFolderActions(f) {
+  openModal(f, `${field('name', 'Nome da pasta', f, 'text', null, true, { required: true })}<div class="sheet-actions" style="grid-column:1/-1"><button type="button" class="button button-secondary sheet-danger" id="sheet-delete">${icon('trash')}Excluir pasta</button></div>`, values => {
+    const name = values.name.trim(); if (!name || name === f) return;
+    if (data.noteFolders.some(x => x !== f && normalizeKey(x) === normalizeKey(name))) { notify('Já existe uma pasta com esse nome.'); return; }
+    data.noteFolders = data.noteFolders.map(x => (x === f ? name : x)); data.notes.forEach(n => { if (n.folder === f) n.folder = name; });
+    if (noteFolder === f) noteFolder = name;
+    save('Pasta renomeada.', false);
+  });
+  $('#sheet-delete').addEventListener('click', () => { $('#modal').close(); deleteNoteFolder(f); });
+}
+// Opções de uma anotação (⋯): renomear, mover de pasta ou excluir, sem precisar abrir.
+function openNoteActions(id) {
+  const n = data.notes.find(x => x.id === id); if (!n) return;
+  const name = n.title || noteText(n.content).slice(0, 60);
+  openModal('Anotação', `${field('title', 'Nome da anotação', name, 'text', null, true, { required: true })}${field('folder', 'Pasta', n.folder, 'text', data.noteFolders, true)}<div class="sheet-actions" style="grid-column:1/-1"><button type="button" class="button button-secondary sheet-danger" id="sheet-delete">${icon('trash')}Excluir anotação</button></div>`, values => {
+    const title = values.title.trim(), moved = values.folder && values.folder !== n.folder;
+    if (title) n.title = title;
+    if (moved) n.folder = values.folder;
+    save(moved ? `Movida para ${n.folder}.` : 'Anotação atualizada.', false);
+  });
+  $('#sheet-delete').addEventListener('click', () => {
+    $('#modal').close();
+    openModal('Excluir anotação?', `<p class="confirm-copy">"${esc(name)}" será apagada. Esta ação não pode ser desfeita.</p>`, () => { data.notes = data.notes.filter(x => x.id !== id); save('Anotação excluída.', false); });
+    $('#modal-submit').textContent = 'Excluir anotação'; $('#modal-submit').classList.add('button-danger');
+  });
+}
+function bindNotes(page) {
+  noteViewportOff?.(); noteViewportOff = null;
+  document.body.classList.toggle('note-open', Boolean(page.querySelector('.ios-note-view')));
+  if (currentPage !== 'anotacoes') return;
+  page.querySelectorAll('[data-note-new]').forEach(b => b.addEventListener('click', newNote));
+  page.querySelectorAll('[data-note-folder]').forEach(b => b.addEventListener('click', () => { noteFolder = b.dataset.noteFolder; noteSearch = ''; render(); }));
+  page.querySelectorAll('[data-note-open]').forEach(b => b.addEventListener('click', () => { openNoteId = b.dataset.noteOpen; render(); window.scrollTo(0, 0); }));
+  page.querySelector('[data-note-back]')?.addEventListener('click', () => { noteFolder = null; noteSearch = ''; render(); });
+  const search = $('#note-search');
+  search?.addEventListener('input', () => { const pos = search.selectionStart; noteSearch = search.value; animateNextRender = false; render(); const input = $('#note-search'); input.focus(); input.setSelectionRange(pos, pos); });
+  page.querySelector('[data-note-new-folder]')?.addEventListener('click', () => openModal('Nova pasta', field('name', 'Nome da pasta', '', 'text', null, true, { required: true, placeholder: 'Ex.: Fornecedores, Ideias, Lua de mel' }), values => {
+    const name = values.name.trim(); if (!name) return;
+    if (!data.noteFolders.some(f => normalizeKey(f) === normalizeKey(name))) data.noteFolders.push(name);
+    noteFolder = data.noteFolders.find(f => normalizeKey(f) === normalizeKey(name)); save('Pasta criada.', false);
+  }));
+  page.querySelectorAll('[data-note-more]').forEach(b => b.addEventListener('click', () => openNoteActions(b.dataset.noteMore)));
+  page.querySelectorAll('[data-folder-more]').forEach(b => b.addEventListener('click', () => openFolderActions(b.dataset.folderMore)));
+  page.querySelectorAll('[data-folder-rename]').forEach(b => b.addEventListener('click', () => renameNoteFolder(b.dataset.folderRename)));
+  page.querySelectorAll('[data-folder-delete]').forEach(b => b.addEventListener('click', () => deleteNoteFolder(b.dataset.folderDelete)));
+  // Anotação aberta: salva sozinha enquanto escreve (sem botão Salvar, como no celular).
+  const note = openNoteId && data.notes.find(n => n.id === openNoteId);
+  if (!note) return;
+  const title = $('#note-title'), body = $('#note-body');
+  let timer;
+  const persist = () => {
+    let n = data.notes.find(x => x.id === openNoteId);
+    // Se a sincronização trocou os dados antes do primeiro salvamento, a anotação nova volta a partir da tela.
+    if (!n) { if (!openNoteId) return; n = { id: openNoteId, folder: $('#note-folder')?.value || '' }; data.notes.push(n); }
+    n.title = title.value.trim(); n.content = sanitizeNoteHtml(body.innerHTML); n.updatedAt = new Date().toISOString(); save('', false); };
+  const later = () => { clearTimeout(timer); timer = setTimeout(persist, 500); };
+  title.addEventListener('input', later); body.addEventListener('input', later);
+  title.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); body.focus(); } });
+  $('#note-folder').addEventListener('change', e => { const n = data.notes.find(x => x.id === openNoteId); if (n) { n.folder = e.target.value; $('#note-folder-name').textContent = noteFolderName(n.folder); save(`Movida para ${noteFolderName(n.folder)}.`, false); } });
+  // No celular, o menu de baixo sobe junto com o teclado (visualViewport é a área visível acima dele).
+  const bar = $('#note-bar'), vv = window.visualViewport;
+  if (bar && vv) {
+    const place = () => { const gap = Math.max(0, window.innerHeight - vv.height - vv.offsetTop); bar.style.transform = gap > 40 ? `translateY(${-gap}px)` : ''; };
+    vv.addEventListener('resize', place); vv.addEventListener('scroll', place); place();
+    noteViewportOff = () => { vv.removeEventListener('resize', place); vv.removeEventListener('scroll', place); };
+  }
+  page.querySelectorAll('[data-note-cmd]').forEach(button => {
+    button.addEventListener('mousedown', e => e.preventDefault());
+    button.addEventListener('click', () => {
+      const command = button.dataset.noteCmd; body.focus();
+      if (command === 'createLink') { const input = prompt('Cole o endereço do link (https://...)'); if (!input) return; const href = safeNoteUrl(input.trim()); if (!href || !/^https?:/i.test(href)) { notify('Use um link iniciado por http:// ou https://.'); return; } document.execCommand('createLink', false, href); }
+      else document.execCommand(command, false, null);
+      later();
+    });
+  });
+  page.querySelectorAll('[data-note-close]').forEach(b => b.addEventListener('click', () => {
+    clearTimeout(timer); persist();
+    const n = data.notes.find(x => x.id === openNoteId);
+    if (n && isBlankNote(n)) { data.notes = data.notes.filter(x => x !== n); save('', false); }
+    else if (n && !n.title) { n.title = noteText(n.content).slice(0, 60); save('', false); } // sem título: usa o começo do texto, como no celular
+    openNoteId = null; render(); window.scrollTo(0, 0);
+  }));
+  page.querySelector('[data-note-delete]')?.addEventListener('click', () => {
+    openModal('Excluir anotação?', '<p class="confirm-copy">Esta ação não pode ser desfeita.</p>', () => { clearTimeout(timer); data.notes = data.notes.filter(n => n.id !== openNoteId); openNoteId = null; save('Anotação excluída.', false); });
+    $('#modal-submit').textContent = 'Excluir anotação'; $('#modal-submit').classList.add('button-danger');
+  });
 }
 
 
@@ -869,7 +1244,7 @@ function field(name, label, value = '', type = 'text', options = null, full = fa
 function openModal(title, fields, onSave) {
   $('#modal-title').textContent = title; $('#modal-fields').innerHTML = fields; const modal = $('#modal');
   const isNote = Boolean($('#note-editor')); modal.classList.toggle('note-modal', isNote);
-  $('#modal-submit').textContent = 'Salvar'; $('#modal-submit').classList.remove('button-danger');
+  $('#modal-submit').textContent = 'Salvar'; $('#modal-submit').classList.remove('button-danger'); $('#modal-cancel').hidden = false;
   const submit = event => { event.preventDefault(); const form = new FormData($('#modal-form')); const values = Object.fromEntries(form.entries()); if (isNote) { const editor = $('#note-editor'); if (!editor.textContent.trim()) { editor.focus(); notify('Escreva o conte\u00fado da anota\u00e7\u00e3o.'); return; } values.content = sanitizeNoteHtml(editor.innerHTML); } onSave(values); modal.close(); render(); };
   $('#modal-form').onsubmit = submit; modal.showModal(); raiseInteractiveCursor(); setTimeout(() => (isNote ? $('#note-editor') : $('#modal-fields input, #modal-fields select, #modal-fields textarea'))?.focus(), 50);
   if (isNote) $('#modal-fields').querySelectorAll('[data-note-command]').forEach(button => {
@@ -884,10 +1259,45 @@ function raiseInteractiveCursor() {
     dot.showPopover();
   }
 }
+// Linhas de "mais de uma forma de pagamento" no formulário do gasto.
+const payLineHtml = (p = {}) => `<div class="pay-line"><select name="pay-method" aria-label="Forma de pagamento">${payMethods().map(m => `<option value="${esc(m)}" ${p.method === m ? 'selected' : ''}>${esc(payLabel(m))}</option>`).join('')}</select><input name="pay-amount" type="number" min="0" step=".01" inputmode="decimal" placeholder="Valor (R$)" value="${p.amount ?? ''}" aria-label="Valor desta forma de pagamento"><label class="pay-paid"><input type="checkbox" name="pay-paid" ${p.paid ? 'checked' : ''}><span>Pago</span></label><button type="button" class="icon-button pay-remove" data-pay-remove aria-label="Remover esta forma de pagamento" title="Remover">×</button></div>`;
+const payLinesField = lines => `<div class="field full pay-field"><label>Formas de pagamento</label><div class="pay-lines" id="pay-lines">${lines.map(payLineHtml).join('')}</div><button type="button" class="button button-secondary button-sm pay-add" id="pay-add">${icon('plus')}<span>${lines.length ? 'Outra forma de pagamento' : 'Dividir em mais de uma forma de pagamento'}</span></button><small class="field-hint pay-sum" id="pay-sum"></small></div>`;
+function bindPaymentLines() {
+  const box = $('#pay-lines'), add = $('#pay-add'), planned = $('#field-planned'), paid = $('#field-paid'), status = $('#field-status'), sum = $('#pay-sum');
+  if (!box || !add) return;
+  const lines = () => [...box.querySelectorAll('.pay-line')];
+  const update = () => {
+    const list = lines(), split = list.length > 0, gift = status.value === GIFT;
+    // Com linhas, o valor pago e a forma vêm das linhas (os campos únicos ficam travados).
+    paid.disabled = split; status.disabled = split;
+    paid.closest('.field').classList.toggle('is-locked', split); status.closest('.field').classList.toggle('is-locked', split);
+    add.querySelector('span').textContent = split ? 'Outra forma de pagamento' : 'Dividir em mais de uma forma de pagamento';
+    if (!split) { sum.textContent = gift ? 'Assim o gasto inteiro é presente. Se o presente for só uma parte, toque em Dividir e coloque o resto na forma que vocês vão pagar.' : ''; sum.classList.remove('is-warn'); return; }
+    const total = list.reduce((n, l) => n + Number(l.querySelector('[name="pay-amount"]').value || 0), 0);
+    const done = list.filter(l => l.querySelector('[name="pay-paid"]').checked).reduce((n, l) => n + Number(l.querySelector('[name="pay-amount"]').value || 0), 0);
+    const target = Number(planned.value || 0), diff = Math.round((target - total) * 100) / 100;
+    paid.value = Math.round(done * 100) / 100;
+    sum.textContent = `Soma das formas: ${money(total)}${target ? ` de ${money(target)} previsto` : ''} · pago ${money(done)}${diff > 0 ? ` · faltam ${money(diff)} para dividir` : diff < 0 ? ` · passou ${money(-diff)} do previsto` : ''}`;
+    sum.classList.toggle('is-warn', Boolean(target) && diff !== 0);
+  };
+  add.addEventListener('click', () => {
+    if (!lines().length) {
+      // Primeira divisão: começa com a forma atual e o valor previsto, mais uma linha em branco.
+      const method = payMethods().includes(status.value) ? status.value : payMethods()[0], value = Number(planned.value || 0), wasPaid = Number(paid.value || 0) >= value && value > 0;
+      box.insertAdjacentHTML('beforeend', payLineHtml({ method, amount: value || '', paid: wasPaid }));
+    }
+    box.insertAdjacentHTML('beforeend', payLineHtml({ method: payMethods().find(m => !lines().some(l => l.querySelector('select').value === m)) }));
+    lines().at(-1).querySelector('[name="pay-amount"]').focus(); update();
+  });
+  box.addEventListener('click', e => { if (e.target.closest('[data-pay-remove]')) { e.target.closest('.pay-line').remove(); update(); } });
+  box.addEventListener('input', update); box.addEventListener('change', update);
+  planned.addEventListener('input', update); status.addEventListener('change', update);
+  update();
+}
 function recordForm(kind, record = {}) {
-  if (kind === 'guest') return [field('name', 'Nome', record.name || '', 'text', null, true, { required: true }), field('phone', 'Telefone / WhatsApp', record.phone || '', 'tel', null, false, { placeholder: '(11) 99999-0000' }), field('group', 'Grupo', record.group || guestGroups[0], 'text', guestGroups), field('family', 'Família / núcleo', record.family || '', 'text', null, false, { placeholder: 'Ex.: Oliveira' }), field('status', 'Status do convite', record.status || 'Pendente', 'text', guestStatuses), field('companions', 'Acompanhantes adultos', record.companions ?? 0, 'number', null, false, { min: 0 }), field('children', 'Crianças', record.children ?? 0, 'number', null, false, { min: 0 }), `<div class="field"><label for="field-dietary">Restrição alimentar</label><input id="field-dietary" name="dietary" list="diet-list" value="${esc(record.dietary || '')}" placeholder="Nenhuma" autocomplete="off"><datalist id="diet-list">${dietaryOptions.map(o => `<option value="${esc(o)}">`).join('')}</datalist></div>`, `<div class="field"><label for="field-tableId">Mesa</label><select id="field-tableId" name="tableId"><option value="">Sem mesa</option>${data.tables.map(t => `<option value="${t.id}" ${record.tableId === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>`, field('notes', 'Observações', record.notes || '', 'text', null, true)].join('');
-  if (kind === 'expense') return [field('description', 'Descrição', record.description || '', 'text', null, true, { required: true }), field('category', 'Categoria', record.category || expenseCategories[0], 'text', allExpenseCategories()), field('supplier', 'Fornecedor', record.supplier || '', 'text', null, false, { placeholder: 'Ex.: Buffet Sabor & Arte' }), field('planned', 'Valor previsto (R$)', record.planned ?? '', 'number', null, false, { min: 0, step: '.01' }), field('paid', 'Valor pago (R$)', record.paid ?? 0, 'number', null, false, { min: 0, step: '.01' }), field('status', 'Forma / status', record.status || 'Pendente', 'text', expenseStatusList()), field('notes', 'Observações', record.notes || '', 'text', null, true), '<p class="field-hint" style="grid-column:1/-1;margin:0">"Presente Ganho" conta no total do orçamento, mas não no que falta pagar.</p>'].join('');
-  if (kind === 'document') return [field('title', 'Documento', record.title || '', 'text', null, true, { required: true, placeholder: 'Ex.: Contrato do buffet, certidões, nota fiscal do vestido' }), field('category', 'Categoria', record.category || docCategories[0], 'text', docCategories), field('date', 'Data', record.date || todayIso(), 'date'), field('notes', 'Observações', record.notes || '', 'textarea', null, true)].join('');
+  if (kind === 'guest') return [field('name', 'Nome', record.name || '', 'text', null, true, { required: true }), field('phone', 'Telefone / WhatsApp', record.phone || '', 'tel', null, false, { placeholder: '(11) 99999-0000' }), field('group', 'Categoria', record.group || guestGroups[0], 'text', guestGroups), field('family', 'Grupo', record.family || '', 'text', null, false, { placeholder: 'Ex.: Escola, Trabalho, Oliveira' }), field('status', 'Status do convite', record.status || 'Pendente', 'text', guestStatuses), field('companions', 'Acompanhantes adultos', record.companions ?? 0, 'number', null, false, { min: 0 }), field('children', 'Crianças', record.children ?? 0, 'number', null, false, { min: 0 }), `<div class="field"><label for="field-dietary">Restrição alimentar</label><input id="field-dietary" name="dietary" list="diet-list" value="${esc(record.dietary || '')}" placeholder="Nenhuma" autocomplete="off"><datalist id="diet-list">${dietaryOptions.map(o => `<option value="${esc(o)}">`).join('')}</datalist></div>`, `<div class="field"><label for="field-tableId">Mesa</label><select id="field-tableId" name="tableId"><option value="">Sem mesa</option>${data.tables.map(t => `<option value="${t.id}" ${record.tableId === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div>`, field('notes', 'Observações', record.notes || '', 'text', null, true)].join('');
+  if (kind === 'expense') return [field('description', 'Descrição', record.description || '', 'text', null, true, { required: true }), field('category', 'Categoria', record.category || expenseCategories[0], 'text', allExpenseCategories()), field('supplier', 'Fornecedor', record.supplier || '', 'text', null, false, { placeholder: 'Ex.: Buffet Sabor & Arte' }), field('planned', 'Valor previsto (R$)', record.planned ?? '', 'number', null, false, { min: 0, step: '.01' }), field('paid', 'Valor pago (R$)', record.paid ?? 0, 'number', null, false, { min: 0, step: '.01' }), field('status', 'Forma / status', record.status || 'Pendente', 'text', expenseStatusList()), payLinesField(record.payments || []), field('notes', 'Observações', record.notes || '', 'text', null, true), '<p class="field-hint" style="grid-column:1/-1;margin:0">"Presente Ganho" conta no total do orçamento, mas não no que falta pagar.</p>'].join('');
+  if (kind === 'document') return [field('title', 'Documento', record.title || '', 'text', null, true, { required: true, placeholder: 'Ex.: Contrato do buffet, certidões, nota fiscal do vestido' }), field('category', 'Categoria', record.category || docCategories[0], 'text', [...new Set([...docCategories, record.category].filter(Boolean))]), field('date', 'Data', record.date || todayIso(), 'date'), field('notes', 'Observações', record.notes || '', 'textarea', null, true)].join('');
   if (kind === 'inspiration') { const colors = record.colors?.length ? record.colors : paletteDefaults; return [field('title', 'Nome do mural', record.title || '', 'text', null, true, { required: true, placeholder: 'Ex.: Mesa do bolo, buquê, convite' }), field('notes', 'O que a gente gostou', record.notes || '', 'textarea', null, true, { placeholder: 'Ex.: flores brancas e folhagem, nada de dourado' }), `<div class="field full"><label>Paleta de cores</label><div class="palette-inputs">${[0, 1, 2, 3].map(i => `<input type="color" name="c${i}" value="${esc(colors[i] || paletteDefaults[i])}" aria-label="Cor ${i + 1}">`).join('')}<label class="tpl-toggle"><input type="checkbox" name="showColors" ${record.colors?.length ? 'checked' : ''}> Mostrar a paleta no mural</label></div></div>`].join(''); }
   if (kind === 'table') return [field('name', 'Nome da mesa', record.name || `Mesa ${data.tables.length + 1}`, 'text', null, false, { required: true }), field('seats', 'Lugares', record.seats ?? 8, 'number', null, false, { min: 0 })].join('');
   if (kind === 'contact') return [field('name', 'Nome', record.name || '', 'text', null, false, { required: true }), field('role', 'Função', record.role || '', 'text', null, false, { placeholder: 'Ex.: Cerimonialista, motorista, padrinho' }), field('phone', 'Telefone / WhatsApp', record.phone || '', 'tel', null, true, { required: true })].join('');
@@ -899,8 +1309,8 @@ function recordForm(kind, record = {}) {
   if (kind === 'hmBooking') return [field('title', 'Reserva / opção', record.title || '', 'text', null, true, { required: true, placeholder: 'Ex.: Pousada Mar Azul, voo Recife–Maceió' }), field('type', 'Tipo', record.type || bookingTypes[0], 'text', bookingTypes), field('status', 'Status', record.status || 'Opção', 'text', bookingStatuses), field('checkin', 'Data / check-in', record.checkin || '', 'date'), field('checkout', 'Check-out / volta', record.checkout || '', 'date'), field('price', 'Valor (R$)', record.price ?? '', 'number', null, false, { min: 0, step: '.01' }), field('paid', 'Já pago (R$)', record.paid ?? 0, 'number', null, false, { min: 0, step: '.01' }), field('code', 'Código da reserva', record.code || '', 'text'), field('link', 'Link da reserva / comprovante', record.link || '', 'text'), field('notes', 'Observações', record.notes || '', 'text', null, true)].join('');
   if (kind === 'hmItinerary') return [field('date', 'Dia', record.date || data.honeymoon.start || '', 'date', null, false, { required: true }), field('time', 'Horário', record.time || '', 'time'), field('activity', 'Passeio / restaurante', record.activity || '', 'text', null, true, { required: true }), field('place', 'Local / endereço', record.place || '', 'text', null, true), field('notes', 'Observações', record.notes || '', 'text', null, true)].join('');
   if (kind === 'vendor') return [field('name', 'Fornecedor', record.name || '', 'text', null, true, { required: true, placeholder: 'Ex.: Estúdio Luz & Afeto' }), field('category', 'Categoria', record.category || expenseCategories[0], 'text', allExpenseCategories()), field('status', 'Status', record.status || 'Orçamento recebido', 'text', VENDOR_STATUSES), field('contact', 'Contato', record.contact || '', 'text', null, false, { placeholder: 'Nome de quem atende' }), field('phone', 'WhatsApp', record.phone || '', 'tel', null, false, { placeholder: '(11) 99999-0000' }), field('email', 'E-mail', record.email || '', 'email'), field('link', 'Site ou Instagram', record.link || '', 'text', null, true, { placeholder: 'instagram.com/...' }), field('price', 'Preço inicial (R$)', record.price ?? '', 'number', null, false, { min: 0, step: '.01' }), field('discount', 'Desconto (R$)', record.discount ?? 0, 'number', null, false, { min: 0, step: '.01' }), field('fees', 'Taxas extras (R$)', record.fees ?? 0, 'number', null, false, { min: 0, step: '.01' }), '<p class="field-hint" style="align-self:end;margin:0 0 10px">Valor final = preço − desconto + taxas.</p>', field('includes', 'O que está incluído (um item por linha)', record.includes || '', 'textarea', null, true, { placeholder: 'Ex.: 8 horas de cobertura\n400 fotos editadas\nÁlbum 30x30' }), field('conditions', 'Condições e forma de pagamento', record.conditions || '', 'textarea', null, true, { placeholder: 'Ex.: 30% de entrada e o resto em 5x no boleto. Entrega em 60 dias.' }), field('agreed', 'O que ficou combinado', record.agreed || '', 'textarea', null, true, { placeholder: 'Ex.: chega às 14h, inclui 2 assistentes, entrega das fotos em 60 dias' }), field('overtime', 'Hora extra (R$ por hora)', record.overtime ?? '', 'number', null, false, { min: 0, step: '.01' }), field('contractStatus', 'Contrato', record.contractStatus || 'Sem contrato', 'text', contractStatuses), '<p class="field-hint" style="align-self:end;margin:0 0 10px">Anexe o contrato e as propostas pelo botão de clipe do fornecedor.</p>', field('notes', 'Observações e pontos de negociação', record.notes || '', 'textarea', null, true)].join('');
-  if (kind === 'ceremony') return [field('step', 'Etapa', record.step || ceremonySteps[0], 'text', ceremonySteps, true), field('participants', 'Participantes', record.participants || '', 'text', null, true), field('music', 'Música', record.music || '', 'text'), field('artist', 'Artista', record.artist || '', 'text'), field('notes', 'Instruções / observações', record.notes || '', 'textarea', null, true)].join('');
-  if (kind === 'supply') return [field('name', 'Item', record.name || '', 'text', null, true, { required: true }), field('category', 'Categoria', record.category || checklistCategories[0], 'text', checklistCategories), field('quantity', 'Quantidade / observação', record.quantity || '', 'text'), field('status', 'Status', record.status || 'Pendente', 'text', checklistStatuses)].join('');
+  if (kind === 'ceremony') return [`<div class="field full"><label for="field-step">Etapa</label><input id="field-step" name="step" value="${esc(record.step || '')}" placeholder="Escreva a etapa ou toque numa sugestão" required autocomplete="off"><div class="who-chips" id="step-chips" aria-label="Sugestões de etapa"></div></div>`, field('participants', 'Participantes', record.participants || '', 'text', null, true, { placeholder: 'Ex.: Padrinhos e madrinhas' }), field('names', 'Nomes das pessoas (opcional)', record.names || '', 'textarea', null, true, { placeholder: 'Um nome ou casal por linha. Ex.: Pâmelly e Kawan' }), field('music', 'Música', record.music || '', 'text'), field('artist', 'Artista', record.artist || '', 'text'), field('notes', 'Instruções / observações', record.notes || '', 'textarea', null, true)].join('');
+  if (kind === 'supply') return [field('name', 'Item', record.name || '', 'text', null, true, { required: true }), `<div class="field full"><label for="field-category">Categoria</label><input id="field-category" name="category" value="${esc(record.category || '')}" placeholder="Escreva uma categoria ou toque numa sugestão" required autocomplete="off"><div class="who-chips" id="category-chips" aria-label="Sugestões de categoria"></div></div>`, field('quantity', 'Quantidade / observação', record.quantity || '', 'text'), field('status', 'Status', record.status || 'Pendente', 'text', checklistStatuses)].join('');
   if (kind === 'task') return [field('title', 'Tarefa', record.title || '', 'text', null, true, { required: true }), field('date', 'Data', record.date || '', 'date'), field('time', 'Horário', record.time || '', 'time'), field('priority', 'Prioridade', record.priority || 'Média', 'text', taskPriorities), field('status', 'Status', record.status || 'A Fazer', 'text', taskStatuses), responsibleFields(record), field('description', 'Detalhes', record.description || '', 'textarea', null, true), '<p class="field-hint" style="grid-column:1/-1;margin:0">Sem data, a tarefa fica em Prioridades. Com responsável e WhatsApp, você avisa a pessoa em um toque.</p>'].join('');
   if (kind === 'note') return [field('title', 'T\u00edtulo', record.title || '', 'text', null, true, { required: true }), `<div class="field full"><label for="note-editor">Anota\u00e7\u00e3o</label><div class="note-toolbar" role="toolbar" aria-label="Formata\u00e7\u00e3o da anota\u00e7\u00e3o"><button type="button" data-note-command="bold" aria-label="Negrito" title="Negrito"><strong>B</strong></button><button type="button" data-note-command="italic" aria-label="It\u00e1lico" title="It\u00e1lico"><em>I</em></button><button type="button" data-note-command="underline" aria-label="Sublinhado" title="Sublinhado"><u>U</u></button><button type="button" data-note-command="strikeThrough" aria-label="Riscado" title="Riscado"><s>S</s></button><span></span><button type="button" data-note-command="createLink" aria-label="Inserir link" title="Inserir link">Link</button><button type="button" data-note-command="insertUnorderedList" aria-label="Lista" title="Lista">Lista</button></div><div id="note-editor" class="note-editor" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Escreva sua ideia, cole um link ou formate o texto...">${sanitizeNoteHtml(record.content || '')}</div><small class="editor-hint">Selecione um trecho para formatar. Links escritos como https://... ficam clic\u00e1veis ao salvar.</small></div>`].join('');
   if (kind === 'ceremonial') return [field('time', 'Horário', record.time || '', 'time', null, false, { required: true }), field('title', 'Atividade', record.title || '', 'text', null, true, { required: true }), field('responsible', 'Responsável', record.responsible || '', 'text', null, false, { required: true }), field('track', 'Cronograma de quem', record.track || 'Geral', 'text', tracks), field('status', 'Status', record.status || 'A Fazer', 'text', taskStatuses), field('details', 'Orientações para a equipe', record.details || '', 'textarea', null, true)].join('');
@@ -909,19 +1319,71 @@ function recordForm(kind, record = {}) {
 // Responsável com sugestões dos convidados (o telefone é preenchido sozinho quando a pessoa já tem um).
 const knownPeople = () => new Map([...data.guests.map(g => [g.name, g.phone || '']), ...data.tasks.filter(t => t.responsible).map(t => [t.responsible, t.responsiblePhone || ''])]);
 function responsibleFields(record) {
-  return `<div class="field"><label for="field-responsible">Responsável</label><input id="field-responsible" name="responsible" list="people-list" value="${esc(record.responsible || '')}" placeholder="Quem cuida disso" autocomplete="off"><datalist id="people-list">${[...knownPeople().keys()].map(name => `<option value="${esc(name)}">`).join('')}</datalist></div><div class="field"><label for="field-responsiblePhone">Telefone do responsável</label><input id="field-responsiblePhone" name="responsiblePhone" type="tel" value="${esc(record.responsiblePhone || '')}" placeholder="(11) 99999-0000"></div>`;
+  return `<div class="field full"><label for="field-responsible">Responsável</label><input id="field-responsible" name="responsible" value="${esc(record.responsible || '')}" placeholder="Quem cuida disso" autocomplete="off"><div class="who-chips" id="who-chips" aria-label="Responsáveis que já existem"></div></div><div class="field"><label for="field-responsiblePhone">Telefone do responsável</label><input id="field-responsiblePhone" name="responsiblePhone" type="tel" value="${esc(record.responsiblePhone || '')}" placeholder="(11) 99999-0000"></div>`;
+}
+// Campo livre com sugestões em botões embaixo: mostra todas ao abrir ou depois de escolher, e filtra enquanto digita.
+function bindChipSuggestions(input, box, poolOf) {
+  if (!input || !box) return;
+  let typing = false;
+  const draw = () => {
+    const current = normalizeKey(input.value.trim()), q = typing ? current : '';
+    const list = [...new Set(poolOf())].filter(n => normalizeKey(n) !== current && (!q || normalizeKey(n).includes(q)));
+    box.innerHTML = list.map(n => `<button type="button" class="who-chip" data-suggest="${esc(n)}">${esc(n)}</button>`).join('');
+    box.hidden = !list.length;
+    box.querySelectorAll('[data-suggest]').forEach(b => b.addEventListener('click', () => { input.value = b.dataset.suggest; typing = false; draw(); input.focus(); }));
+  };
+  input.addEventListener('input', () => { typing = true; draw(); }); draw();
+}
+// Etapa da cerimônia: modelo + etapas já usadas. Categoria do O que levar: sugestões + categorias já criadas.
+const bindStepSuggestions = () => bindChipSuggestions($('#field-step'), $('#step-chips'), () => [...ceremonySteps, ...data.ceremony.map(c => c.step).filter(Boolean)]);
+const bindSupplyCategorySuggestions = () => bindChipSuggestions($('#field-category'), $('#category-chips'), () => [...checklistCategories, ...data.supplies.map(i => i.category).filter(Boolean)]);
+// Responsáveis que já têm tarefa, dos que mais aparecem para os que menos aparecem.
+function taskResponsibles() {
+  const count = new Map();
+  data.tasks.forEach(t => { const who = (t.responsible || '').trim(); if (who) count.set(who, (count.get(who) || 0) + 1); });
+  return [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a.localeCompare(b));
+}
+// Botões com os responsáveis existentes embaixo do campo; filtram enquanto digita (e incluem convidados que combinam).
+function bindResponsiblePicker() {
+  const input = $('#field-responsible'), box = $('#who-chips'), phoneInput = $('#field-responsiblePhone');
+  if (!input || !box) return;
+  const pick = name => { input.value = name; const phone = knownPeople().get(name); if (phoneInput && phone) phoneInput.value = phone; draw(); };
+  const draw = () => {
+    const q = normalizeKey(input.value.trim()), existing = taskResponsibles();
+    const pool = q ? [...new Set([...existing, ...data.guests.map(g => g.name).filter(Boolean)])].filter(n => normalizeKey(n).includes(q)) : existing;
+    const list = pool.filter(n => normalizeKey(n) !== q).slice(0, 10);
+    box.innerHTML = list.map(n => `<button type="button" class="who-chip" data-who="${esc(n)}">${icon('users')}${esc(n)}</button>`).join('');
+    box.hidden = !list.length;
+    box.querySelectorAll('[data-who]').forEach(b => b.addEventListener('click', () => pick(b.dataset.who)));
+  };
+  input.addEventListener('input', draw);
+  input.addEventListener('change', () => { const phone = knownPeople().get(input.value.trim()); if (phone && phoneInput && !phoneInput.value) phoneInput.value = phone; });
+  draw();
 }
 function addOrEdit(kind, id = null, preset = {}) {
   const config = { document: ['documents', 'documento', 'title', 'id'], inspiration: ['inspirations', 'mural', 'title', 'id'], table: ['tables', 'mesa', 'name', 'id'], contact: ['emergencyContacts', 'contato', 'name', 'id'], place: ['places', 'endereço', 'name', 'id'], planb: ['planB', 'plano B', 'problem', 'id'], kit: ['kit', 'item do kit', 'item', 'id'], hmDestination: ['hmDestinations', 'destino', 'name', 'id'], hmBooking: ['hmBookings', 'reserva', 'title', 'id'], hmItinerary: ['hmItinerary', 'passeio', 'activity', 'id'], vendor: ['vendors', 'fornecedor', 'name', 'id'], guest: ['guests', 'convidado', 'name', 'id'], expense: ['expenses', 'gasto', 'description', 'id'], ceremony: ['ceremony', 'etapa', 'step', 'id'], ceremonial: ['ceremonial', 'horário da cerimonial', 'title', 'id'], supply: ['supplies', 'item', 'name', 'id'], task: ['tasks', 'tarefa', 'title', 'id'], note: ['notes', 'anotação', 'title', 'id'] }[kind];
   const [collection, label, , idKey] = config; const existing = id ? data[collection].find(x => x[idKey] === id) : null;
   openModal(`${existing ? 'Editar' : 'Adicionar'} ${label}`, recordForm(kind, existing || preset), values => {
     for (const k of ['companions', 'children', 'planned', 'paid', 'price', 'discount', 'fees', 'seats', 'estimate', 'overtime']) if (values[k] !== undefined) values[k] = Number(values[k] || 0);
+    if (kind === 'expense') {
+      const lines = [...document.querySelectorAll('#pay-lines .pay-line')].map(l => ({ method: l.querySelector('[name="pay-method"]').value, amount: Math.round(Number(l.querySelector('[name="pay-amount"]').value || 0) * 100) / 100, paid: l.querySelector('[name="pay-paid"]').checked })).filter(p => p.amount > 0);
+      delete values['pay-method']; delete values['pay-amount']; delete values['pay-paid'];
+      if (lines.length) {
+        values.payments = lines.map(p => ({ id: uid('p'), ...p }));
+        values.paid = Math.round(lines.filter(p => p.paid).reduce((n, p) => n + p.amount, 0) * 100) / 100;
+        const own = lines.filter(p => p.method !== GIFT);
+        values.status = own.length ? (own.find(p => !p.paid) || own[0]).method : GIFT; // forma principal: a do casal (presente só se for tudo presente)
+      } else values.payments = [];
+    }
     if (kind === 'inspiration') { values.colors = values.showColors ? [0, 1, 2, 3].map(i => values[`c${i}`]).filter(Boolean) : []; [0, 1, 2, 3].forEach(i => delete values[`c${i}`]); delete values.showColors; }
     if (existing) Object.assign(existing, values, kind === 'note' ? { updatedAt: new Date().toISOString() } : {}); else data[collection].push({ id: uid(kind[0]), ...values, ...(kind === 'note' ? { updatedAt: new Date().toISOString() } : {}) });
     save(kind === 'note' ? 'Anotação salva.' : existing ? 'Alterações salvas.' : 'Item adicionado.');
     if (!existing && (kind === 'document' || kind === 'inspiration')) { const record = data[collection][data[collection].length - 1]; setTimeout(() => openAttachments(record.id, collection), 80); }
   });
-  if (kind === 'task') $('#field-responsible')?.addEventListener('change', event => { const phone = knownPeople().get(event.target.value.trim()); const input = $('#field-responsiblePhone'); if (phone && input && !input.value) input.value = phone; });
+  if (kind === 'task') bindResponsiblePicker();
+  if (kind === 'expense') bindPaymentLines();
+  if (kind === 'ceremony') bindStepSuggestions();
+  if (kind === 'supply') bindSupplyCategorySuggestions();
 }
 function deleteRecord(collection, id, label) {
   openModal(`Excluir ${label}?`, '<p class="confirm-copy">Esta ação não pode ser desfeita. O item será removido do planejamento.</p>', () => {
@@ -964,9 +1426,54 @@ async function uploadAttachment(expense, file) {
   for (let n = 0; n < parts; n++) await setDoc(attachRef(id, n), { fileId: id, part: n, data: dataUrl.slice(n * ATTACH_PART, (n + 1) * ATTACH_PART) });
   expense.files = [...(expense.files || []), { id, name: file.name, type: dataUrl.slice(5, dataUrl.indexOf(';')) || file.type, size: file.size, parts, addedAt: new Date().toISOString() }];
 }
+const attachCache = new Map();
 async function readAttachment(file) {
+  if (attachCache.has(file.id)) return attachCache.get(file.id);
   const snaps = await Promise.all(Array.from({ length: file.parts || 1 }, (_, n) => getDoc(attachRef(file.id, n))));
-  return snaps.map(snap => snap.data()?.data || '').join('');
+  const url = snaps.map(snap => snap.data()?.data || '').join('');
+  if (url && file.type?.startsWith('image/')) attachCache.set(file.id, url);
+  return url;
+}
+// Foto em tela cheia sem sair da página: setas/arrastar para o lado trocam de foto, Esc/×/arrastar para baixo fecham.
+// onDelete(file) opcional mostra o botão de excluir a foto.
+function openLightbox(files, start = 0, onDelete = null) {
+  let dialog = $('#lightbox');
+  if (!dialog) {
+    document.body.insertAdjacentHTML('beforeend', `<dialog id="lightbox" class="lightbox" aria-label="Foto em tela cheia"><img class="lb-img" alt=""><span class="lb-loading">Carregando…</span><button type="button" class="lb-btn lb-close" aria-label="Fechar">×</button><button type="button" class="lb-btn lb-prev" aria-label="Foto anterior">‹</button><button type="button" class="lb-btn lb-next" aria-label="Próxima foto">›</button><div class="lb-bar"><span class="lb-count"></span><button type="button" class="lb-delete">${icon('trash')}Excluir foto</button></div></dialog>`);
+    dialog = $('#lightbox');
+  }
+  let list = [...files], i = Math.max(0, Math.min(start, list.length - 1)), x0 = null, y0 = null;
+  const img = dialog.querySelector('.lb-img'), loading = dialog.querySelector('.lb-loading');
+  const show = () => {
+    const file = list[i]; if (!file) { dialog.close(); return; }
+    img.removeAttribute('src'); loading.hidden = false;
+    dialog.querySelector('.lb-count').textContent = list.length > 1 ? `${i + 1} de ${list.length}` : '';
+    dialog.querySelector('.lb-prev').hidden = dialog.querySelector('.lb-next').hidden = list.length < 2;
+    dialog.querySelector('.lb-delete').hidden = !onDelete;
+    readAttachment(file).then(url => { if (list[i] === file) { img.src = url; loading.hidden = true; } }).catch(() => { loading.textContent = 'Não foi possível abrir a foto.'; });
+  };
+  const go = step => { if (list.length > 1) { i = (i + step + list.length) % list.length; show(); } };
+  dialog.querySelector('.lb-close').onclick = () => dialog.close();
+  dialog.querySelector('.lb-prev').onclick = () => go(-1);
+  dialog.querySelector('.lb-next').onclick = () => go(1);
+  dialog.querySelector('.lb-delete').onclick = () => {
+    const file = list[i]; if (!onDelete || !confirm('Excluir esta foto?')) return;
+    onDelete(file); list = list.filter(f => f !== file);
+    if (!list.length) { dialog.close(); return; }
+    i = Math.min(i, list.length - 1); show();
+  };
+  dialog.onclick = e => { if (e.target === dialog) dialog.close(); };
+  dialog.onkeydown = e => { if (e.key === 'ArrowRight') go(1); if (e.key === 'ArrowLeft') go(-1); };
+  dialog.ontouchstart = e => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; };
+  dialog.ontouchend = e => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0; x0 = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) go(dx < 0 ? 1 : -1);
+    else if (dy > 90 && Math.abs(dy) > Math.abs(dx)) dialog.close();
+  };
+  loading.textContent = 'Carregando…';
+  if (!dialog.open) dialog.showModal();
+  show();
 }
 function deleteAttachmentParts(file) { return Promise.all(Array.from({ length: file.parts || 1 }, (_, n) => deleteDoc(attachRef(file.id, n)).catch(() => {}))); }
 function dataUrlToBlob(url) {
@@ -1003,7 +1510,9 @@ function openAttachments(recordId, collection = 'expenses') {
     const expense = current();
     const openId = event.target.closest('[data-open-file]')?.dataset.openFile;
     if (openId) {
-      const file = (expense.files || []).find(f => f.id === openId), win = window.open('', '_blank');
+      const file = (expense.files || []).find(f => f.id === openId);
+      if (file?.type.startsWith('image/')) { const pics = (expense.files || []).filter(f => f.type.startsWith('image/')); openLightbox(pics, pics.indexOf(file)); return; }
+      const win = window.open('', '_blank');
       try { const url = URL.createObjectURL(dataUrlToBlob(await readAttachment(file))); if (win) win.location.href = url; else location.href = url; }
       catch (e) { console.error(e); win?.close(); notify('Não foi possível abrir o arquivo.'); }
     }
@@ -1134,7 +1643,7 @@ function pdfFooter(doc) { const pages = doc.getNumberOfPages(); for (let i = 1; 
 function exportCeremonyPdf() {
   const doc = pdfBase('Roteiro completo da cerimônia'); if (!doc) return;
   pdfHeading(doc, 'Roteiro da cerimônia e cortejo', `${data.wedding.couple}  •  ${dateLabel(data.wedding.date)}  •  ${data.wedding.venue}  •  Início às ${data.wedding.time || '11:30'}`);
-  doc.autoTable({ startY: 36, head: [['Ordem', 'Entrada', 'Participantes', 'Música selecionada', 'Posicionamento / observações']], body: data.ceremony.map((c, i) => [String(i + 1).padStart(2, '0'), c.step, c.participants, [c.music, c.artist].filter(Boolean).join(' — '), c.notes || '—']), theme: 'grid', margin: { left: 14, right: 14, bottom: 16 }, styles: { font: 'helvetica', fontSize: 9, cellPadding: 3, lineColor: [205, 211, 205], lineWidth: .15, overflow: 'linebreak' }, headStyles: { fillColor: [95, 107, 42], textColor: 255, fontStyle: 'bold' }, rowPageBreak: 'avoid', columnStyles: { 0: { cellWidth: 15 }, 1: { cellWidth: 45 }, 2: { cellWidth: 52 }, 3: { cellWidth: 62 } } });
+  doc.autoTable({ startY: 36, head: [['Ordem', 'Entrada', 'Participantes', 'Música selecionada', 'Posicionamento / observações']], body: data.ceremony.map((c, i) => [String(i + 1).padStart(2, '0'), c.step, [c.participants, c.names].filter(Boolean).join('\n'), [c.music, c.artist].filter(Boolean).join(' — '), c.notes || '—']), theme: 'grid', margin: { left: 14, right: 14, bottom: 16 }, styles: { font: 'helvetica', fontSize: 9, cellPadding: 3, lineColor: [205, 211, 205], lineWidth: .15, overflow: 'linebreak' }, headStyles: { fillColor: [95, 107, 42], textColor: 255, fontStyle: 'bold' }, rowPageBreak: 'avoid', columnStyles: { 0: { cellWidth: 15 }, 1: { cellWidth: 45 }, 2: { cellWidth: 52 }, 3: { cellWidth: 62 } } });
   let y = (doc.lastAutoTable?.finalY || 40) + 9; if (y > 160) { doc.addPage(); y = 20; }
   doc.setFillColor(241, 244, 239); doc.roundedRect(14, y, 269, 29, 2, 2, 'F'); doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(48, 69, 54); doc.text('Orientações para os Padrinhos e Auxiliares', 19, y + 7);
   doc.setFont('helvetica', 'normal'); doc.setFontSize(9); doc.setTextColor(55); doc.text(['• Evitem levar celular e chaves nos bolsos durante a cerimônia.', '• Caminhem em ritmo tranquilo, mantendo espaço entre os casais.', '• Sigam o posicionamento combinado e cumprimentem os noivos com calma no altar.'], 19, y + 14, { lineHeightFactor: 1.4 });
@@ -1152,7 +1661,7 @@ function exportFinancePdf() {
   pdfHeading(doc, 'Relatório financeiro', `${data.wedding.couple}  •  ${dateLabel(data.wedding.date)}  •  ${data.wedding.venue}`);
   doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(45); doc.text(`Com presentes: ${money(planned())}   Sem presentes: ${money(planned() - gifted())}   Presentes: ${money(gifted())}${giftDue() ? ` (faltam ${money(giftDue())})` : ''}   Falta pagar: ${money(due())}   Pago: ${money(spent())}`, 14, 39);
   doc.autoTable({ startY: 46, head: [['Categoria', 'Item / fornecedor', 'Valor previsto', 'Valor pago', 'Falta pagar', 'Status']], body: data.expenses.map(e => [e.category, e.supplier ? `${e.description}\n${e.supplier}` : e.description, money(e.planned), money(e.paid), isGift(e) ? (giftDueOf(e) > 0 ? `${money(giftDueOf(e))}
-(presente)` : 'Presente') : money(dueOf(e)), e.status]), theme: 'grid', margin: { left: 14, right: 14, bottom: 16 }, styles: { font: 'helvetica', fontSize: 9, cellPadding: 3, lineColor: [205, 211, 205], lineWidth: .15 }, headStyles: { fillColor: [95, 107, 42], textColor: 255 }, rowPageBreak: 'avoid', columnStyles: { 0: { cellWidth: 52 }, 1: { cellWidth: 72 }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } });
+(presente)` : 'Presente') : money(dueOf(e)), hasSplit(e) ? e.payments.map(p => `${payLabel(p.method)} ${money(p.amount)}${p.paid ? ' (pago)' : ''}`).join('\n') : e.status]), theme: 'grid', margin: { left: 14, right: 14, bottom: 16 }, styles: { font: 'helvetica', fontSize: 9, cellPadding: 3, lineColor: [205, 211, 205], lineWidth: .15 }, headStyles: { fillColor: [95, 107, 42], textColor: 255 }, rowPageBreak: 'avoid', columnStyles: { 0: { cellWidth: 52 }, 1: { cellWidth: 72 }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } } });
   pdfFooter(doc); doc.save('relatorio-financeiro.pdf'); notify('Relatório financeiro exportado em PDF.');
 }
 function exportChecklistPdf() {
@@ -1237,12 +1746,17 @@ function bindPageEvents() {
     if (action === 'import-ceremony') openImport('ceremony');
   }));
   $('#page-content').querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => setPage(b.dataset.go)));
+  $('#page-content').querySelectorAll('[data-toggle-next]').forEach(button => button.addEventListener('click', () => {
+    nextStepOpen = !nextStepOpen; $('#next-step-list').hidden = !nextStepOpen;
+    button.textContent = nextStepOpen ? 'Ocultar próximas tarefas' : 'Ver próximas tarefas'; button.setAttribute('aria-expanded', nextStepOpen);
+  }));
   $('#page-content').querySelectorAll('[data-task-done]').forEach(button => button.addEventListener('click', () => { const task = data.tasks.find(t => t.id === button.dataset.taskDone); if (task) { task.status = 'Concluído'; save('Tarefa concluída.', false); render(); } }));
   $('#page-content').querySelectorAll('[data-task-check]').forEach(input => input.addEventListener('change', () => { const task = data.tasks.find(t => t.id === input.dataset.taskCheck); if (task) { task.status = input.checked ? 'Concluído' : 'A Fazer'; animateStatusChange(input, input.checked ? 'Tarefa concluída.' : 'Tarefa reaberta.', input.checked); } }));
-  $('#page-content').querySelectorAll('[data-supply-check]').forEach(input => input.addEventListener('change', () => { const item = data.supplies.find(s => s.id === input.dataset.supplyCheck); if (item) { item.status = input.checked ? 'No Local' : 'Pendente'; animateStatusChange(input, input.checked ? 'Item chegou ao local.' : 'Item voltou para pendente.', input.checked); } }));
+  $('#page-content').querySelectorAll('[data-supply-check]').forEach(input => input.addEventListener('change', () => { const item = data.supplies.find(s => s.id === input.dataset.supplyCheck); if (item) { item.status = input.checked ? 'Comprado' : 'Pendente'; animateStatusChange(input, input.checked ? 'Item comprado.' : 'Item voltou para pendente.', input.checked); } }));
   $('#page-content').querySelectorAll('[data-task-status]').forEach(select => select.addEventListener('change', () => { const task = data.tasks.find(t => t.id === select.dataset.taskStatus); if (task) { task.status = select.value; animateStatusChange(select, 'Status da tarefa atualizado.', select.value === 'Concluído'); } }));
-  $('#page-content').querySelectorAll('[data-supply-status]').forEach(select => select.addEventListener('change', () => { const item = data.supplies.find(s => s.id === select.dataset.supplyStatus); if (item) { item.status = select.value; animateStatusChange(select, 'Checklist atualizado.', select.value === 'No Local'); } }));
+  $('#page-content').querySelectorAll('[data-supply-status]').forEach(select => select.addEventListener('change', () => { const item = data.supplies.find(s => s.id === select.dataset.supplyStatus); if (item) { item.status = select.value; animateStatusChange(select, 'Checklist atualizado.', select.value === 'Comprado'); } }));
   $('#page-content').querySelectorAll('[data-ceremonial-check]').forEach(input => input.addEventListener('change', () => { const item = data.ceremonial.find(s => s.id === input.dataset.ceremonialCheck); if (item) { item.status = input.checked ? 'Conclu\u00eddo' : 'A Fazer'; animateStatusChange(input, input.checked ? 'Item do cronograma concluido.' : 'Item do cronograma reaberto.', input.checked); } }));
+  $('#page-content').querySelectorAll('[data-finance-details]').forEach(b => b.addEventListener('click', () => openFinanceDetails(b.dataset.financeDetails)));
   $('#page-content').querySelectorAll('[data-collapse]').forEach(head => head.addEventListener('click', event => { if (event.target.closest('button')) return; head.parentElement.classList.toggle('collapsed'); }));
   $('#guest-filter')?.addEventListener('change', e => { guestFilter = e.target.value; render(); });
   $('#guest-search')?.addEventListener('input', e => { const pos = e.target.selectionStart; guestSearch = e.target.value; render(); const input = $('#guest-search'); input.focus(); input.setSelectionRange(pos, pos); });
@@ -1256,6 +1770,23 @@ function page_bindSmart() {
   if (currentPage === 'convidados') loadSiteRsvps();
   page.querySelectorAll('[data-guest-view]').forEach(b => b.addEventListener('click', () => { guestView = b.dataset.guestView; render(); }));
   $('#guest-status-filter')?.addEventListener('change', e => { guestStatusFilter = e.target.value; render(); });
+  // Por grupo: soltar a pessoa em outro grupo muda o grupo dela ("Sem grupo" tira o grupo).
+  enableTaskDrag(page, 'data-guest-row', 'data-group-drop', (guest, group) => {
+    if ((guest.family || '').trim() === group) return;
+    guest.family = group; save(group ? `${guest.name} foi para ${group}.` : `${guest.name} ficou sem grupo.`, false); render();
+  }, id => data.guests.find(g => g.id === id));
+  // Botão Mesa do grupo: cria uma mesa e senta nela todo mundo do grupo (menos quem recusou).
+  page.querySelectorAll('[data-group-table]').forEach(b => b.addEventListener('click', () => {
+    const group = b.dataset.groupTable, members = data.guests.filter(g => (g.family || '').trim() === group && g.status !== 'Recusado');
+    if (!members.length) { notify('Ninguém deste grupo pode ir para uma mesa (todos recusaram).'); return; }
+    const total = members.reduce((n, g) => n + people(g), 0), moving = members.filter(g => data.tables.some(t => t.id === g.tableId)).length;
+    openModal(`Criar mesa do grupo ${group}`, `<p class="confirm-copy" style="grid-column:1/-1">${members.length} ${members.length === 1 ? 'convite' : 'convites'} (${total} ${total === 1 ? 'pessoa' : 'pessoas'}) vão para a mesa nova.${moving ? ` ${moving} ${moving === 1 ? 'já estava' : 'já estavam'} em outra mesa e ${moving === 1 ? 'muda' : 'mudam'} para esta.` : ''}</p>${field('name', 'Nome da mesa', group, 'text', null, false, { required: true })}${field('seats', 'Lugares', total, 'number', null, false, { min: 0 })}`, values => {
+      const table = { id: uid('t'), name: values.name.trim() || group, seats: Number(values.seats) || total };
+      data.tables.push(table); members.forEach(g => { g.tableId = table.id; });
+      save(`${/^mesa/i.test(table.name) ? table.name : `Mesa ${table.name}`} criada com ${total} ${total === 1 ? 'pessoa' : 'pessoas'}.`, false);
+    });
+    $('#modal-submit').textContent = 'Criar mesa';
+  }));
   page.querySelectorAll('.guest-chip[draggable]').forEach(chip => chip.addEventListener('dragstart', e => { e.dataTransfer.setData('text/plain', chip.dataset.guestId); chip.classList.add('is-dragging'); }));
   page.querySelectorAll('[data-table-drop]').forEach(zone => {
     zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('is-drop'); });
@@ -1320,6 +1851,7 @@ function page_bindSmart() {
     v.status = select.value; save('Status atualizado.', false); render();
   }));
   page.querySelectorAll('[data-vendor-tab]').forEach(b => b.addEventListener('click', () => { vendorTab = b.dataset.vendorTab; render(); }));
+  page.querySelectorAll('[data-day-tab]').forEach(b => b.addEventListener('click', () => { dayTab = b.dataset.dayTab; render(); }));
   page.querySelectorAll('[data-day-track]').forEach(b => b.addEventListener('click', () => { dayTrack = b.dataset.dayTrack; render(); }));
   // A conversa continua mesmo se a página for trocada no meio da resposta: sempre pinta no #ask-thread atual.
   const paint = () => { const thread = $('#ask-thread'); if (!thread) return; thread.innerHTML = askThreadHtml(); thread.scrollTop = thread.scrollHeight; bindThread(thread); };
@@ -1346,20 +1878,32 @@ function page_bindSmart() {
     try {
       await askAI(history, question, data, raw => { entry.reply.raw = raw; live(); });
       entry.reply.done = true; live();
+      const told = parseAI(entry.reply.raw).remember;
+      if (told.length) { rememberAi(told); render(); } // os avisos ao lado já refletem o que foi contado
     } catch (error) {
       console.warn('Cerimonialista com IA indisponível; usando a resposta local.', error);
       if (!aiWarned) { aiWarned = true; notify('A IA está indisponível agora. Respondi com a versão básica da cerimonialista.'); }
       entry.reply = local; paint();
+      if (local.remember?.length) { rememberAi(local.remember); render(); }
     } finally { clearTimeout(slow); }
   };
   const bindThread = thread => {
     thread.querySelectorAll('[data-ask]').forEach(b => b.addEventListener('click', () => ask(b.dataset.ask)));
     thread.querySelectorAll('[data-ask-go]').forEach(b => b.addEventListener('click', () => setPage(b.dataset.askGo)));
     thread.querySelectorAll('[data-ask-action]').forEach(b => b.addEventListener('click', () => askAction(askThread[Number(b.dataset.askAction)]?.reply?.action, b)));
+    thread.querySelectorAll('[data-ai-apply]').forEach(b => b.addEventListener('click', () => {
+      const [i, k] = b.dataset.aiApply.split(':').map(Number), reply = askThread[i]?.reply, action = reply && parseAI(reply.raw).actions[k];
+      if (!action || reply.applied?.[k]) return;
+      const result = applyAiAction(action);
+      if (!result) { notify('Não consegui fazer isso. Confira os dados e tente pelo formulário.'); return; }
+      reply.applied = { ...(reply.applied || {}), [k]: result };
+      save(result.replace(' ✓', '.'), false); render();
+    }));
   };
   const thread = $('#ask-thread');
   if (thread) { bindThread(thread); thread.scrollTop = thread.scrollHeight; }
   page.querySelector('[data-ask-clear]')?.addEventListener('click', () => { askThread = []; askMemory = {}; render(); });
+  page.querySelector('[data-ai-memory]')?.addEventListener('click', openAiMemory);
   // Caixa da pergunta cresce para baixo conforme o texto; Enter envia e Shift+Enter quebra a linha.
   // A barra de rolagem só aparece quando o texto passa da altura máxima (160px no CSS).
   const askBox = $('#ask-form textarea'), fitAskBox = () => { askBox.style.height = 'auto'; askBox.style.height = `${askBox.scrollHeight + askBox.offsetHeight - askBox.clientHeight}px`; askBox.style.overflowY = askBox.scrollHeight > 160 ? 'auto' : 'hidden'; };
@@ -1367,25 +1911,67 @@ function page_bindSmart() {
   askBox?.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); askBox.form.requestSubmit(); } });
   $('#ask-form')?.addEventListener('submit', e => { e.preventDefault(); const q = e.target.q.value.trim(); if (q) { e.target.q.value = ''; fitAskBox(); ask(q); } });
 }
+// Arrastar linhas de tarefa (Mensal e Por pessoa) com eventos de ponteiro: funciona igual com mouse, dedo e caneta.
+// Mouse: pela linha toda. Toque: só pela alça ⋮⋮ (o resto da linha continua rolando a página).
+// onDrop(item, valor do atributo de destino) é chamado ao soltar sobre um destino; lookup acha o item pelo id da linha.
+function enableTaskDrag(page, rowAttr, dropAttr, onDrop, lookup = id => data.tasks.find(t => t.id === id)) {
+  page.querySelectorAll(`li[${rowAttr}]`).forEach(row => row.addEventListener('pointerdown', e => {
+    if (e.button || e.target.closest('input, .row-delete')) return;
+    if (e.pointerType !== 'mouse' && !e.target.closest('.drag-handle')) return;
+    if (e.target.closest('.drag-handle')) e.preventDefault();
+    const x0 = e.clientX, y0 = e.clientY;
+    let ghost = null, target = null, dx = 0, dy = 0;
+    const move = ev => {
+      if (!ghost) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+        const box = row.getBoundingClientRect(); dx = x0 - box.left; dy = y0 - box.top;
+        ghost = row.cloneNode(true); ghost.classList.add('month-ghost', `${rowAttr.replace('data-', '')}-ghost`); ghost.style.width = `${box.width}px`; document.body.append(ghost);
+        row.classList.add('is-dragging'); document.body.classList.add('is-task-dragging'); window.getSelection()?.removeAllRanges();
+      }
+      ev.preventDefault();
+      ghost.style.transform = `translate(${ev.clientX - dx}px, ${ev.clientY - dy}px) rotate(-1.5deg)`;
+      const over = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(`[${dropAttr}]`) || null;
+      if (over !== target) { target?.classList.remove('is-drop'); target = over; target?.classList.add('is-drop'); }
+      if (ev.clientY < 70) window.scrollBy(0, -14); else if (ev.clientY > window.innerHeight - 70) window.scrollBy(0, 14);
+    };
+    const end = () => {
+      document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', end); document.removeEventListener('pointercancel', end);
+      if (!ghost) return;
+      ghost.remove(); row.classList.remove('is-dragging'); document.body.classList.remove('is-task-dragging'); target?.classList.remove('is-drop');
+      // Depois de soltar, o navegador pode disparar um clique que abriria a tarefa: ignora esse clique.
+      const swallow = ev => { ev.stopPropagation(); ev.preventDefault(); };
+      document.addEventListener('click', swallow, { capture: true, once: true }); setTimeout(() => document.removeEventListener('click', swallow, { capture: true }), 350);
+      const task = lookup(row.getAttribute(rowAttr)), value = target?.getAttribute(dropAttr);
+      if (task && value !== null && value !== undefined) onDrop(task, value);
+    };
+    document.addEventListener('pointermove', move, { passive: false }); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
+  }));
+}
 function bindWeekEvents() {
   const page = $('#page-content');
-  page.querySelectorAll('[data-add-month]').forEach(b => b.addEventListener('click', () => { const m = b.dataset.addMonth; addOrEdit('task', null, { date: !m ? '' : m === todayIso().slice(0, 7) ? todayIso() : `${m}-01` }); }));
-  page.querySelectorAll('[data-drop-month]').forEach(col => {
-    col.addEventListener('dragover', e => { e.preventDefault(); col.classList.add('is-drop'); });
-    col.addEventListener('dragleave', e => { if (!col.contains(e.relatedTarget)) col.classList.remove('is-drop'); });
-    col.addEventListener('drop', e => {
-      e.preventDefault(); e.stopPropagation(); col.classList.remove('is-drop');
-      const task = data.tasks.find(t => t.id === e.dataTransfer.getData('text/plain')), month = col.dataset.dropMonth;
-      if (!task) return;
-      if (!month) task.date = '';
-      else {
-        const day = Number((task.date || todayIso()).slice(8, 10)), lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
-        task.date = `${month}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
-        if (task.date < todayIso()) task.date = todayIso();
-      }
-      save(task.date ? `Prazo movido para ${shortDate(task.date)}.` : 'Tarefa movida para Sem data.', false); render();
-    });
+  // Mensal: soltar em outro mês muda o prazo (mantém o dia; se cair no passado, vira hoje).
+  enableTaskDrag(page, 'data-month-task', 'data-month-drop', (task, month) => {
+    if (!month || task.date?.slice(0, 7) === month) return;
+    const day = Number((task.date || todayIso()).slice(8, 10)), lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+    task.date = `${month}-${String(Math.min(day, lastDay)).padStart(2, '0')}`;
+    if (task.date < todayIso()) task.date = todayIso();
+    save(`Prazo movido para ${shortDate(task.date)}.`, false); render();
   });
+  // Por pessoa: soltar no cartão de outra pessoa troca o responsável ("Sem responsável" tira o nome).
+  enableTaskDrag(page, 'data-person-task', 'data-person-drop', (task, who) => {
+    if ((task.responsible || '').trim() === who) return;
+    const phone = who ? knownPeople().get(who) || '' : ''; // antes de trocar, para não pegar o telefone da pessoa anterior
+    task.responsible = who; task.responsiblePhone = phone;
+    save(who ? `Tarefa passada para ${who}.` : 'Tarefa ficou sem responsável.', false); render();
+  });
+  page.querySelectorAll('[data-remove-person]').forEach(b => b.addEventListener('click', () => {
+    const who = b.dataset.removePerson, list = data.tasks.filter(t => (t.responsible || '').trim() === who);
+    openModal(`Excluir ${who} dos responsáveis?`, `<p class="confirm-copy">${list.length} ${list.length === 1 ? 'tarefa fica' : 'tarefas ficam'} sem responsável. As tarefas não são apagadas, só deixam de estar no nome de ${esc(who)}.</p>`, () => {
+      list.forEach(t => { t.responsible = ''; t.responsiblePhone = ''; });
+      save(`${who} saiu dos responsáveis.`, false); render();
+    });
+    $('#modal-submit').textContent = 'Excluir responsável'; $('#modal-submit').classList.add('button-danger');
+  }));
   const goWeek = value => { weekStart = value === 'today' ? weekOf(todayIso()) : value === 'wedding' ? weekOf(data.wedding.date) : addDays(weekStart, 7 * Number(value)); animateNextRender = false; render(); };
   page.querySelectorAll('[data-week]').forEach(b => b.addEventListener('click', () => goWeek(b.dataset.week)));
   page.querySelectorAll('[data-add-task]').forEach(b => b.addEventListener('click', () => addOrEdit('task', null, { date: b.dataset.addTask })));
@@ -1424,7 +2010,30 @@ function bindWeekEvents() {
 
 document.querySelectorAll('.nav-item[data-page]').forEach(button => button.addEventListener('click', () => setPage(button.dataset.page)));
 $('#mobile-menu').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
-$('#quick-add').addEventListener('click', () => addOrEdit('task'));
+// Celular e tablet: tocar fora do menu aberto fecha o menu.
+document.addEventListener('click', e => { const side = $('#sidebar'); if (side?.classList.contains('open') && !side.contains(e.target) && !e.target.closest('#mobile-menu, #guide')) side.classList.remove('open'); });
+// Botão de adicionar do cabeçalho: muda conforme a página. Páginas fora da lista (início, cerimonialista, dia do casamento, lua de mel) ficam sem o botão.
+const QUICK_ADD = {
+  cronograma: ['task', 'Nova tarefa'],
+  anotacoes: ['note', 'Nova anotação'],
+  inspiracoes: ['inspiration', 'Novo mural'],
+  documentos: ['document', 'Novo documento'],
+  convidados: ['guest', 'Adicionar convidado'],
+  cerimonia: ['ceremony', 'Adicionar etapa'],
+  fornecedores: ['vendor', 'Adicionar fornecedor'],
+  financeiro: ['expense', 'Adicionar gasto'],
+
+  checklist: ['supply', 'Adicionar item'],
+};
+const quickAddEntry = () => (currentPage === 'diad' ? (dayTab === 'cerimonial' ? ['ceremonial', 'Adicionar horário'] : null) : QUICK_ADD[currentPage]);
+function updateQuickAdd() {
+  const button = $('#quick-add'), entry = quickAddEntry();
+  button.hidden = !entry;
+  if (!entry) return;
+  button.querySelector('span').textContent = entry[1];
+  button.setAttribute('aria-label', entry[1]); button.title = entry[1];
+}
+$('#quick-add').addEventListener('click', () => { const entry = quickAddEntry(); if (!entry) return; if (entry[0] === 'note') newNote(); else addOrEdit(entry[0]); });
 function setSidebarCollapsed(collapsed) {
   document.body.classList.toggle('sidebar-collapsed', collapsed);
   $('#sidebar-toggle').setAttribute('aria-label', collapsed ? 'Expandir menu' : 'Recolher menu');
@@ -1438,21 +2047,20 @@ const guideSteps = [
   { title: 'Bem-vindos ao Entre Nós ♡', text: 'Este é o espaço de vocês para organizar o casamento. Em poucos passos mostramos onde fica cada coisa. Tudo o que vocês fizerem é salvo automaticamente na conta.' },
   { page: 'inicio', target: '.event-card', title: 'O grande dia', text: 'Aqui ficam o casal, o local, a data e a contagem regressiva. Use "Editar detalhes" para mudar data, horário ou local.' },
   { page: 'assistente', target: '.nav-item[data-page="assistente"]', title: 'Cerimonialista virtual', text: 'Converse do seu jeito sobre fornecedores, contrato, cronograma do dia e o que mais precisar. Ao lado ficam os avisos do que precisa de atenção agora; o número no menu mostra os urgentes.' },
-  { page: 'inicio', target: '.notice-card', title: 'Próximo passo', text: 'Mostra a próxima tarefa pendente do cronograma. Terminou? Clique em "Marcar como feita" e o painel já mostra a seguinte.' },
-  { page: 'inicio', target: '.stats-grid', title: 'Resumo em números', text: 'Convidados confirmados, quanto já foi pago, o saldo, as tarefas e os itens no local. Clique em qualquer card para abrir a página correspondente.' },
+  { page: 'inicio', target: '.notice-card', title: 'Próximo passo', text: 'Mostra a próxima tarefa pendente do cronograma. Terminou? Clique em "Marcar como feita" e o painel já mostra a seguinte. Em "Ver próximas tarefas" aparecem as que vêm depois.' },
+  { page: 'inicio', target: '.stats-grid', title: 'Resumo em números', text: 'Convidados confirmados, quanto já foi pago e o saldo a pagar. Clique em qualquer card para abrir a página correspondente.' },
   { page: 'cronograma', target: '.nav-item[data-page="cronograma"]', title: 'Cronograma', text: 'Um calendário semanal: avance ou volte as semanas, arraste as tarefas entre os dias e use Prioridades para o que ainda não tem data. Em "Por pessoa" ficam as tarefas de cada um com o prazo, e o botão "Na agenda" coloca os lembretes no celular.' },
-  { page: 'checklist', target: '.nav-item[data-page="checklist"]', title: 'O que levar', text: 'A lista do que precisa chegar ao local, por categoria. Acompanhe cada item como Pendente, Comprado, No carro ou No local, e marque "No local" quando ele chegar.' },
+  { page: 'checklist', target: '.nav-item[data-page="checklist"]', title: 'O que levar', text: 'A lista do que precisa ser comprado e levado, por categoria. Crie as categorias que quiser e marque Comprado quando cada item estiver garantido.' },
   { page: 'anotacoes', target: '.nav-item[data-page="anotacoes"]', title: 'Anotações', text: 'Guarde ideias, links e lembretes. O editor aceita negrito, itálico, listas e links.' },
   { page: 'convidados', target: '.nav-item[data-page="convidados"]', title: 'Convidados', text: 'Cadastre cada convidado com grupo, telefone, acompanhantes e status do convite. Busque por nome, filtre por grupo ou importe uma lista pronta em TXT.' },
   { page: 'cerimonia', target: '.nav-item[data-page="cerimonia"]', title: 'Cerimônia & músicas', text: 'Monte a ordem de entrada do cortejo com participantes, músicas e orientações. Exporte o roteiro em PDF para os padrinhos.' },
-  { page: 'cerimonial', target: '.nav-item[data-page="cerimonial"]', title: 'Cerimonial do casamento', text: 'O passo a passo do dia, com horários e responsáveis. Marque cada horário como concluído e exporte em PDF para a equipe.' },
   { page: 'inspiracoes', target: '.nav-item[data-page="inspiracoes"]', title: 'Inspirações', text: 'Murais com fotos, links e paleta de cores para decoração, vestido, buquê, bolo e o que mais quiserem, prontos para mostrar aos fornecedores.' },
   { page: 'documentos', target: '.nav-item[data-page="documentos"]', title: 'Documentos', text: 'Todos os contratos, comprovantes e documentos num lugar só, com a lista dos documentos essenciais do casamento. Os arquivos anexados nos gastos, fornecedores e tarefas também aparecem aqui.' },
-  { page: 'diad', target: '.nav-item[data-page="diad"]', title: 'Dia do casamento', text: 'O roteiro do grande dia com o cerimonial e a chegada dos fornecedores, contatos de emergência, endereços, plano B e kit de emergência. Em "Roteiro por pessoa", cada um recebe só o que é dele pelo WhatsApp ou em PDF.' },
+  { page: 'diad', target: '.nav-item[data-page="diad"]', title: 'Cerimônia do casamento', text: 'Na aba Cerimonial fica o passo a passo do dia com horários e responsáveis. Em Roteiro do dia, o roteiro do grande dia com o cerimonial e a chegada dos fornecedores, contatos de emergência, endereços, plano B e kit de emergência. Em "Roteiro por pessoa", cada um recebe só o que é dele pelo WhatsApp ou em PDF.' },
   { page: 'luademel', target: '.nav-item[data-page="luademel"]', title: 'Lua de mel', text: 'Destinos, comparação de hotéis e passagens, reservas, roteiro por dia, malas e quanto falta economizar, com o orçamento separado do casamento.' },
   { page: 'fornecedores', target: '.nav-item[data-page="fornecedores"]', title: 'Fornecedores', text: 'Cadastre cada orçamento com preço, descontos, taxas, o que está incluído e as condições. Compare as opções lado a lado e toque em Contratar: o valor e as parcelas entram no financeiro sozinhos.' },
   { page: 'financeiro', target: '.nav-item[data-page="financeiro"]', title: 'Financeiro', text: 'Registre os gastos por categoria, com valor previsto, valor pago e forma de pagamento. Clique numa categoria para abrir ou recolher. Também dá para importar TXT e exportar PDF.' },
-  { target: '#quick-add', title: 'Nova tarefa', text: 'Atalho para criar uma tarefa no cronograma a partir de qualquer página.' },
+  { page: 'financeiro', target: '#quick-add', title: 'Botão de adicionar', text: 'Atalho que muda conforme a página: no Financeiro adiciona um gasto, em Convidados um convidado, no Cronograma uma tarefa, e assim por diante.' },
   { target: '#edit-wedding', title: 'Detalhes do casamento', text: 'Altere os nomes do casal, a data, o horário e o local. A contagem regressiva se atualiza na hora.' },
   { page: 'inicio', target: '#guide-button', title: 'Sempre que precisar', text: 'O guia fica guardado neste botão para vocês reverem quando quiserem. Bom planejamento ♡' },
 ];
@@ -1472,7 +2080,7 @@ function showGuideStep() {
   const step = guideSteps[guideIndex], last = guideIndex === guideSteps.length - 1;
   if (step.page && step.page !== currentPage) setPage(step.page);
   const target = step.target && $(step.target);
-  $('#sidebar').classList.toggle('open', Boolean(target?.closest('#sidebar')) && window.innerWidth <= 760);
+  $('#sidebar').classList.toggle('open', Boolean(target?.closest('#sidebar')) && window.innerWidth <= 1100);
   $('#guide-step').textContent = `GUIA · ${guideIndex + 1} DE ${guideSteps.length}`;
   $('#guide-title').textContent = step.title; $('#guide-text').textContent = step.text;
   $('#guide-prev').hidden = guideIndex === 0;
@@ -1516,6 +2124,7 @@ document.addEventListener('keydown', event => {
   if (event.key === 'ArrowRight') $('#guide-next').click();
   if (event.key === 'ArrowLeft' && guideIndex > 0) $('#guide-prev').click();
 });
+$('#topbar-details').addEventListener('click', () => $('#edit-wedding').click());
 $('#edit-wedding').addEventListener('click', () => openModal('Detalhes do casamento', recordForm('wedding'), values => { data.wedding = { ...data.wedding, ...values, guestsExpected: Number(values.guestsExpected || 0), budget: Number(values.budget || 0) }; save('Detalhes do casamento atualizados.'); render(); }));
 $('#modal-close').addEventListener('click', () => $('#modal').close());
 $('#modal-cancel').addEventListener('click', () => $('#modal').close());
@@ -1591,6 +2200,9 @@ onAuthStateChanged(auth, async user => {
     $('#auth-panel').hidden = true;
     $('#app-shell').hidden = false;
     $('#user-avatar').title = user.email || 'Sua conta';
+    // Cliente vê a engrenagem dos detalhes do casamento; o administrador mantém o bonequinho.
+    $('#user-avatar').hidden = !isAdmin(user);
+    $('#topbar-details').hidden = isAdmin(user);
     const saved = await getDoc(plannerRef);
     if (saved.exists()) data = normalizeData(saved.data().data);
     else {
@@ -1605,6 +2217,8 @@ onAuthStateChanged(auth, async user => {
     stopRealtime = onSnapshot(plannerRef, snapshot => {
       if (!snapshot.exists() || snapshot.metadata.hasPendingWrites) return;
       data = normalizeData(snapshot.data().data);
+      // Enquanto alguém escreve numa anotação, não redesenha a tela (perderia o cursor); o texto continua salvando pelo id.
+      if (document.activeElement?.closest?.('.ios-note-view')) return;
       render();
       updateProgress();
     }, error => {
@@ -1624,6 +2238,13 @@ function normalizeData(saved = {}) {
     key === 'wedding' ? { ...structuredClone(value), ...(saved.wedding || {}) } : saved[key] ?? structuredClone(value),
   ]));
   result.expenses = result.expenses.map(e => (renamedCategories[e.category] ? { ...e, category: renamedCategories[e.category] } : e));
+  // O que levar: só Pendente e Comprado (os antigos "No Carro" e "No Local" contam como comprados).
+  result.supplies = result.supplies.map(i => (checklistStatuses.includes(i.status) ? i : { ...i, status: i.status ? 'Comprado' : 'Pendente' }));
+  // Anotações: toda anotação fica numa pasta de verdade (as antigas, sem pasta, vão para "Notas").
+  result.noteFolders = [...(result.noteFolders || [])];
+  if (result.notes.some(n => !n.folder) && !result.noteFolders.includes('Notas')) result.noteFolders.unshift('Notas');
+  result.notes = result.notes.map(n => (n.folder ? n : { ...n, folder: 'Notas' }));
+  result.notes.forEach(n => { if (!result.noteFolders.includes(n.folder)) result.noteFolders.push(n.folder); });
   const wedding = result.wedding.date;
   result.tasks = result.tasks.map(({ day, ...task }) => (task.date !== undefined || day === undefined ? task : { ...task, date: wedding && legacyDayOffsets[day] !== undefined ? addDays(wedding, legacyDayOffsets[day]) : '' }));
   return result;

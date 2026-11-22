@@ -114,3 +114,18 @@
 .tpl-stage { display: grid; place-items: center; margin-top: 12px; padding: 22px 12px; border-radius: var(--radius); background: var(--canvas, #f6f3ec); }
 .tpl-phone { overflow: hidden; width: min(390px, 100%); height: min(720px, 70vh); border: 10px solid #222; border-radius: 38px; background: #fff; box-shadow: 0 30px 50px -30px rgba(0, 0, 0, .6); }
 .tpl-phone iframe { display: block; width: 100%; height: 100%; border: 0; }
+
+/* Mensagens de Ajuda & suporte e Sugestões */
+.feedback-button { position: relative; }
+.feedback-count { display: grid; min-width: 20px; height: 20px; place-items: center; padding: 0 6px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; }
+.feedback-list { display: grid; gap: 10px; margin-top: 14px; }
+.feedback-card { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: #fff; }
+.feedback-card.is-done { opacity: .7; }
+.feedback-card header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.feedback-card header small { margin-left: auto; color: var(--muted); font-size: 12px; }
+.feedback-type { padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; }
+.feedback-type.type-suporte { background: #fef0ee; color: var(--danger); }
+.feedback-type.type-sugestao { background: #f4eefb; color: #6b4c9a; }
+.feedback-message { margin: 0; color: var(--ink); font-size: 14px; line-height: 1.55; white-space: pre-wrap; }
+.feedback-from { margin: 0; color: var(--muted); font-size: 12.5px; }
+.feedback-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
