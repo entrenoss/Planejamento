@@ -127,6 +127,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .avatar { display: grid; width: 40px; height: 40px; place-items: center; border: 1px solid var(--line-strong); border-radius: 50%; background: #fff; color: var(--text); }
 .avatar .ic { width: 22px; height: 22px; }
 .topbar-details { padding: 0; cursor: pointer; font: inherit; }
+.privacy-toggle .ic-eye-off, .privacy-toggle[aria-pressed="true"] .ic-eye { display: none; }
+.privacy-toggle[aria-pressed="true"] .ic-eye-off { display: block; }
+.privacy-toggle[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+body.values-hidden .savings-input { position: relative; }
+body.values-hidden .savings-input:not(:focus-within) input, body.values-hidden .savings-input:not(:focus-within) input::placeholder { color: transparent; }
+body.values-hidden .savings-input:not(:focus-within)::after { content: '••••••'; position: absolute; top: 50%; left: 40px; transform: translateY(-50%); color: var(--sage-dark); font-size: 22px; font-weight: 600; pointer-events: none; }
 .mobile-menu { display: none !important; }
 
 /* Sidebar */

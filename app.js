@@ -2080,6 +2080,46 @@ function setSidebarCollapsed(collapsed) {
 $('#sidebar-toggle').addEventListener('click', () => setSidebarCollapsed(!document.body.classList.contains('sidebar-collapsed')));
 try { if (localStorage.getItem('entre-nos-sidebar') === 'collapsed') setSidebarCollapsed(true); } catch {}
 
+// Olhinho (como em app de banco): troca os valores em R$ da tela por "R$ ••••••".
+// Só mexe no texto exibido: os dados salvos, os formulários e os PDFs continuam com os valores reais.
+const PRIVACY_KEY = 'entre-nos-ocultar-valores';
+const PRIVACY_SKIP = 'script, style, textarea, [contenteditable]';
+const PRIVACY_MONEY = /R\$\s?-?\d[\d.]*(?:,\d+)?/g;
+const PRIVACY_MASK = 'R$ ••••••';
+let privacyOn = false;
+const privacyMasked = new Map();
+function privacyNode(node) {
+  if (!node.nodeValue.includes('R$') || node.parentElement?.closest(PRIVACY_SKIP)) return;
+  const masked = node.nodeValue.replace(PRIVACY_MONEY, PRIVACY_MASK);
+  if (masked === node.nodeValue) return;
+  if (privacyMasked.size > 3000) privacyMasked.forEach((_, n) => { if (!n.isConnected) privacyMasked.delete(n); });
+  privacyMasked.set(node, { original: node.nodeValue, masked });
+  node.nodeValue = masked;
+}
+function privacyScan(root) {
+  if (root.nodeType === Node.TEXT_NODE) return privacyNode(root);
+  if (root.nodeType !== Node.ELEMENT_NODE) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) privacyNode(node);
+}
+const privacyObserver = new MutationObserver(mutations => {
+  if (!privacyOn) return;
+  mutations.forEach(m => { if (m.type === 'characterData') privacyScan(m.target); else m.addedNodes.forEach(privacyScan); });
+});
+function setPrivacy(on) {
+  privacyOn = on;
+  const button = $('#privacy-toggle'), label = on ? 'Mostrar valores' : 'Ocultar valores';
+  button.setAttribute('aria-pressed', on); button.title = label; button.setAttribute('aria-label', label);
+  document.body.classList.toggle('values-hidden', on);
+  try { localStorage.setItem(PRIVACY_KEY, on ? 'sim' : 'nao'); } catch {}
+  if (on) { privacyScan(document.body); privacyObserver.observe(document.body, { childList: true, subtree: true, characterData: true }); return; }
+  privacyObserver.disconnect();
+  privacyMasked.forEach(({ original, masked }, node) => { if (node.isConnected && node.nodeValue === masked) node.nodeValue = original; });
+  privacyMasked.clear();
+}
+$('#privacy-toggle').addEventListener('click', () => setPrivacy(!privacyOn));
+try { if (localStorage.getItem(PRIVACY_KEY) === 'sim') setPrivacy(true); } catch {}
+
 const guideSteps = [
   { title: 'Bem-vindos ao Entre Nós ♡', text: 'Este é o espaço de vocês para organizar o casamento. Em poucos passos mostramos onde fica cada coisa. Tudo o que vocês fizerem é salvo automaticamente na conta.' },
   { page: 'inicio', target: '.event-card', title: 'O grande dia', text: 'Aqui ficam o casal, o local, a data e a contagem regressiva. Use "Editar detalhes" para mudar data, horário ou local.' },
