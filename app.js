@@ -2211,6 +2211,8 @@ $('#import-confirm').addEventListener('click', confirmImport);
 function initInteractiveCursor() {
   if (!window.matchMedia('(pointer: fine)').matches) return;
   const dot = $('#cursor-dot'), ring = $('#cursor-ring');
+  if (!dot || !ring) return;
+  document.body.classList.add('has-custom-cursor');
   if (typeof dot.showPopover === 'function') dot.showPopover();
   let mouseX = -80, mouseY = -80, ringX = -80, ringY = -80;
   const interactive = 'button, a, input, select, textarea, label, [data-action], [data-go], [data-collapse]';
