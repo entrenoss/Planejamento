@@ -139,3 +139,17 @@
 .settings-product .sale-toggle input:checked::after { transform: translateX(14px); }
 .settings-product .sale-toggle input:checked + span { color: var(--accent-dark); font-weight: 500; }
 .settings-product .sale-toggle input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Botão de avisos de pedido */
+.alerts-button.is-on { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-dark); }
+.alerts-button.is-on .ic { animation: alerts-ring 1.2s ease 1; }
+@keyframes alerts-ring { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(14deg); } 40% { transform: rotate(-12deg); } 60% { transform: rotate(8deg); } 80% { transform: rotate(-4deg); } }
+
+/* Painel em telas menores (tablet, notebook pequeno): os botões do topo mostram só o ícone. O nome continua no
+   título (ao passar o mouse) e para leitores de tela. */
+.admin-page:not(.hub-page) .brand-word { white-space: nowrap; }
+@media (max-width: 1280px) {
+  .admin-page:not(.hub-page) .topbar-right { gap: 6px; }
+  .admin-page:not(.hub-page) .topbar-right > .button { min-width: 42px; padding: 8px 10px; }
+  .admin-page:not(.hub-page) .topbar-right > .button > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}

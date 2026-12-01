@@ -163,7 +163,104 @@ const orderWhen = (o, key = 'createdAt') => (o[key]?.toDate ? o[key].toDate().to
 function updateOrdersBadge() {
   const n = orders.filter(o => o.status === 'informado').length, badge = $('#orders-count');
   if (badge) { badge.textContent = n; badge.hidden = !n; }
+  document.title = n ? `(${n}) ${baseTitle}` : baseTitle; // aparece na aba, mesmo com o painel em segundo plano
 }
+
+/* ---------- Avisos de pedidos (notificações do navegador) ---------- */
+// Funcionam enquanto o painel estiver aberto (pode estar em outra aba ou minimizado). Sem servidor:
+// o próprio painel percebe o pedido novo pela leitura em tempo real e mostra a notificação.
+const ALERTS_KEY = 'entre-nos-admin-avisos';
+const baseTitle = document.title;
+const alertsSupported = 'Notification' in window;
+let alertsOn = false, alertsWorker = null, audioCtx = null;
+let ordersSeen = null; // status de cada pedido na leitura anterior (null = primeira leitura, não avisa)
+try { alertsOn = localStorage.getItem(ALERTS_KEY) === 'sim'; } catch {}
+const alertsActive = () => alertsOn && alertsSupported && Notification.permission === 'granted';
+
+function syncAlertsButton() {
+  const button = $('#toggle-alerts');
+  if (!button) return;
+  const on = alertsActive();
+  button.setAttribute('aria-pressed', String(on));
+  button.classList.toggle('is-on', on);
+  button.querySelector('span').textContent = on ? 'Avisos ligados' : 'Ativar avisos';
+  button.title = on ? 'Você recebe um aviso quando chegar pedido. Clique para desligar.' : 'Receber um aviso quando chegar pedido';
+}
+async function registerAlertsWorker() {
+  if (!('serviceWorker' in navigator)) return null;
+  try {
+    const reg = await navigator.serviceWorker.register('avisos-sw.js', { scope: './admin.html' });
+    // Só dá para mostrar aviso depois que o service worker termina de instalar (no máximo 5 s de espera).
+    if (!reg.active) {
+      const worker = reg.installing || reg.waiting;
+      await new Promise(resolve => {
+        const done = () => { if (reg.active) resolve(); };
+        worker?.addEventListener('statechange', done);
+        setTimeout(resolve, 5000);
+        done();
+      });
+    }
+    alertsWorker = reg;
+  } catch (e) { console.warn('Avisos sem service worker:', e); }
+  return alertsWorker;
+}
+function playChime() {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    audioCtx.resume?.();
+    [[880, 0], [1320, .16]].forEach(([freq, at]) => {
+      const osc = audioCtx.createOscillator(), gain = audioCtx.createGain(), t = audioCtx.currentTime + at;
+      osc.type = 'sine'; osc.frequency.value = freq;
+      gain.gain.setValueAtTime(.0001, t); gain.gain.exponentialRampToValueAtTime(.18, t + .02); gain.gain.exponentialRampToValueAtTime(.0001, t + .45);
+      osc.connect(gain).connect(audioCtx.destination); osc.start(t); osc.stop(t + .5);
+    });
+  } catch {}
+}
+async function showAlert(title, body, tag) {
+  if (!alertsActive()) return;
+  playChime();
+  const options = { body, tag, renotify: true, icon: 'apple-touch-icon.png', badge: 'favicon-32.png', data: { url: location.href } };
+  try {
+    const worker = alertsWorker || await navigator.serviceWorker?.getRegistration('./admin.html');
+    if (worker) return await worker.showNotification(title, options);
+  } catch (e) { console.warn(e); }
+  try { const n = new Notification(title, options); n.onclick = () => { window.focus(); openOrders(); n.close(); }; }
+  catch (e) { console.warn('Não foi possível mostrar o aviso:', e); }
+}
+async function toggleAlerts() {
+  if (!alertsSupported) return alert('Este navegador não mostra notificações. Use o Chrome, o Edge ou o Firefox no computador.');
+  if (alertsActive()) {
+    alertsOn = false;
+    try { localStorage.setItem(ALERTS_KEY, 'nao'); } catch {}
+    syncAlertsButton(); notify('Avisos desligados.');
+    return;
+  }
+  if (Notification.permission === 'denied') return alert('As notificações deste site estão bloqueadas no navegador.\n\nClique no cadeado ao lado do endereço → Notificações → Permitir, recarregue a página e tente de novo.');
+  playChime(); // libera o som (o navegador só deixa tocar depois de um clique)
+  const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+  if (permission !== 'granted') { syncAlertsButton(); notify('Sem permissão do navegador, não dá para avisar.'); return; }
+  alertsOn = true;
+  try { localStorage.setItem(ALERTS_KEY, 'sim'); } catch {}
+  await registerAlertsWorker();
+  syncAlertsButton();
+  showAlert('Avisos ligados ♡', 'Você vai receber um aviso quando chegar um pedido novo ou alguém disser que pagou. Deixe o painel aberto (pode ser em outra aba).', 'avisos-teste');
+}
+// Compara a leitura nova com a anterior e avisa só o que mudou de verdade.
+function alertOrderChanges(snap) {
+  const first = ordersSeen === null, seen = ordersSeen || new Map();
+  ordersSeen = new Map(snap.docs.map(d => [d.id, d.data().status]));
+  if (first) return;
+  snap.docChanges().forEach(change => {
+    if (change.type === 'removed') return;
+    const o = { ...change.doc.data(), id: change.doc.id }, before = seen.get(o.id);
+    if (o.status === 'informado' && before !== 'informado') showAlert(`${o.couple} disse que pagou`, `Confira no banco o Pix de ${money(o.amount)} e aprove no painel.`, `pedido-${o.id}`);
+    else if (!before && o.status === 'aguardando') showAlert(`Novo pedido · ${money(o.amount)}`, `${o.couple} · ${productNames(o.products).join(', ')}`, `pedido-${o.id}`);
+  });
+}
+$('#toggle-alerts')?.addEventListener('click', toggleAlerts);
+navigator.serviceWorker?.addEventListener('message', event => { if (event.data?.type === 'abrir-pedidos') { ordersFilter = 'informado'; openOrders(); } });
+if (alertsActive()) registerAlertsWorker();
+syncAlertsButton();
 function openOrders() {
   const list = orders.filter(o => ordersFilter === 'todos' || o.status === ordersFilter);
   const tabs = [['informado', 'Para conferir'], ['aguardando', 'Aguardando Pix'], ['pago', 'Aprovados'], ['recusado', 'Recusados'], ['todos', 'Todos']];
@@ -777,7 +874,7 @@ $('#open-orders').addEventListener('click', openOrders);
 $('#open-templates').addEventListener('click', () => openTemplates());
 
 onAuthStateChanged(auth, async user => {
-  stopClients?.(); stopClients = null; stopFeedback?.(); stopFeedback = null; stopOrders?.(); stopOrders = null;
+  stopClients?.(); stopClients = null; stopFeedback?.(); stopFeedback = null; stopOrders?.(); stopOrders = null; ordersSeen = null;
   if (!user || !isAdmin(user)) {
     $('#app-shell').hidden = true; $('#auth-panel').hidden = false;
     if (user) { $('#auth-error').textContent = 'Esta conta não tem acesso ao painel administrativo.'; await signOut(auth); }
@@ -796,6 +893,7 @@ onAuthStateChanged(auth, async user => {
   }, error => console.error('Mensagens indisponíveis (publique as regras de firestore.rules):', error));
   stopOrders = onSnapshot(query(collection(db, 'pedidos'), orderBy('createdAt', 'desc'), limit(200)), snap => {
     orders = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    alertOrderChanges(snap);
     updateOrdersBadge();
     if ($('#admin-modal').open && $('#admin-modal').dataset.view === 'orders') openOrders();
   }, error => console.error('Pedidos do site indisponíveis (publique as regras de firestore.rules):', error));

@@ -80,6 +80,8 @@ Funciona sem servidor e sem plano pago do Firebase. É **semiautomática**: o cl
 
 Se o pagamento não aparecer, toque em **Recusar**. O motivo aparece para o cliente.
 
+**Avisos de pedido:** no painel, toque em **Ativar avisos** e permita as notificações. Quando chegar um pedido novo, ou quando alguém tocar em "Já paguei", aparece uma notificação com um "plim". O título da aba também mostra quantos pedidos estão esperando conferência, por exemplo "(2) Administração". Clicar no aviso abre a lista de pedidos. Os avisos funcionam enquanto o painel estiver aberto no navegador, mesmo em outra aba ou minimizado. Com o navegador fechado não há aviso, porque isso exigiria um servidor. O `avisos-sw.js` é o service worker que mostra as notificações, e só atua na página `admin.html`.
+
 **O que fica à venda:** em **Configurações**, cada produto tem a chave **À venda na loja**. Produto desligado some da página de compra, e as regras do Firestore recusam pedidos dele mesmo se alguém alterar a página. Com todos desligados, a loja mostra "Loja em preparação". O cadastro manual pelo painel ("Novo cliente") continua com todos os produtos.
 
 ### Proteções contra fraude
