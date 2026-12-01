@@ -26,6 +26,8 @@ service cloud.firestore {
     // Pedidos da loja (comprar.html). O id do pedido é o uid do visitante anônimo: cada visitante tem no máximo um
     // pedido aberto e só enxerga o seu. Ele não consegue se marcar como pago: só o administrador aprova, depois de
     // conferir o Pix no banco, e grava o acesso (usuário e senha) no pedido.
+    // Produtos à venda: o administrador liga e desliga em Configurações (public/loja.available).
+    function shopForSale() { return get(/databases/$(database)/documents/public/loja).data.get('available', ['convite', 'lista', 'ebook', 'site', 'organizador']); }
     function shopModel(p, key, max) { return !(key in p) || (p[key] is int && p[key] >= 1 && p[key] <= max); }
     function shopEvent(d, key) {
       return !(key in d) || (d[key] is map && d[key].keys().hasOnly(['date', 'time', 'venue', 'address'])
@@ -36,6 +38,7 @@ service cloud.firestore {
       return d.keys().hasOnly(['products', 'couple', 'phone', 'email', 'cha', 'casamento', 'amount', 'txid', 'status', 'createdAt', 'termsVersion'])
         && d.keys().hasAll(['products', 'couple', 'phone', 'email', 'amount', 'txid', 'status', 'createdAt', 'termsVersion'])
         && d.products is map && d.products.size() >= 1 && d.products.keys().hasOnly(['convite', 'lista', 'ebook', 'site', 'organizador'])
+        && d.products.keys().hasOnly(shopForSale())
         && shopModel(d.products, 'convite', 4) && shopModel(d.products, 'lista', 4) && shopModel(d.products, 'ebook', 3)
         && shopModel(d.products, 'site', 4) && shopModel(d.products, 'organizador', 3)
         && shortText(d.couple, 3, 80) && shortText(d.phone, 10, 20) && shortText(d.email, 5, 120) && d.email.matches('[^@ ]+@[^@ ]+[.][^@ ]+')

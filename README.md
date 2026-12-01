@@ -80,6 +80,8 @@ Funciona sem servidor e sem plano pago do Firebase. É **semiautomática**: o cl
 
 Se o pagamento não aparecer, toque em **Recusar**. O motivo aparece para o cliente.
 
+**O que fica à venda:** em **Configurações**, cada produto tem a chave **À venda na loja**. Produto desligado some da página de compra, e as regras do Firestore recusam pedidos dele mesmo se alguém alterar a página. Com todos desligados, a loja mostra "Loja em preparação". O cadastro manual pelo painel ("Novo cliente") continua com todos os produtos.
+
 ### Proteções contra fraude
 
 - **Ninguém se libera sozinho.** O acesso só é criado quando o administrador aprova. As regras do Firestore impedem o cliente de marcar o próprio pedido como pago, de mudar produtos ou valor depois de criado e de ver pedidos de outras pessoas.

@@ -27,7 +27,9 @@ const DESCRIPTIONS = {
 };
 const PREVIEW = { convite: 'convite.html', lista: 'lista.html', site: 'site.html' };
 
-let shop = { prices: {}, pixKey: '', pixName: '', pixCity: '' };
+let shop = { prices: {}, available: null, pixKey: '', pixName: '', pixCity: '' };
+// Produtos à venda (o administrador liga e desliga em Configurações). Sem configuração, todos.
+const forSale = () => PRODUCT_KEYS.filter(k => !Array.isArray(shop.available) || shop.available.includes(k));
 let cart = {}; // { produto: modelo }
 let form = { couple: '', phone: '', email: '', cha: {}, casamento: {} };
 let uid = null, stopOrder = null, shownStatus = '';
@@ -55,13 +57,14 @@ function errorText(e) {
 /* ---------- 1. Produtos ---------- */
 function renderProducts() {
   setStep(1);
-  if (!shop.pixKey) {
+  Object.keys(cart).forEach(k => { if (!forSale().includes(k)) delete cart[k]; });
+  if (!shop.pixKey || !forSale().length) {
     $('#shop-content').innerHTML = '<section class="card shop-message"><h1>Loja em preparação</h1><p>As vendas pelo site ainda não começaram. Volte em breve ♡</p></section>';
     return;
   }
   $('#shop-content').innerHTML = `
     <section class="shop-head"><p class="eyebrow">LOJA ENTRE NÓS</p><h1>Escolha o que vocês querem.</h1><p>Selecione os produtos e o modelo de cada um. Depois é só pagar o Pix: assim que o pagamento for confirmado, o acesso aparece nesta página.</p></section>
-    <div class="shop-products">${PRODUCT_KEYS.map(key => {
+    <div class="shop-products">${forSale().map(key => {
       const on = Boolean(cart[key]), models = modelsFor(key);
       return `<article class="card shop-product ${on ? 'is-on' : ''}" data-product="${key}">
         <label class="shop-product-main"><input type="checkbox" ${on ? 'checked' : ''} aria-label="${esc(PRODUCTS[key].name)}">

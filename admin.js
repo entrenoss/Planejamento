@@ -22,7 +22,9 @@ const icons = {
 const icon = name => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`;
 
 let clients = [];
-let settings = { pixKey: '', pixName: '', pixCity: '', prices: {} };
+let settings = { pixKey: '', pixName: '', pixCity: '', prices: {}, available: null };
+// Produtos à venda na loja (comprar.html). Sem configuração salva, todos ficam à venda.
+const isAvailable = key => !Array.isArray(settings.available) || settings.available.includes(key);
 let search = '';
 let statusFilter = 'todos';
 let stopClients = null;
@@ -731,22 +733,23 @@ function openSettings() {
       ${field('pixKey', 'Chave Pix', settings.pixKey, 'required placeholder="CPF, CNPJ, e-mail, telefone (+55...) ou chave aleatória"', true)}
       ${field('pixName', 'Nome do recebedor', settings.pixName, 'required maxlength="25" placeholder="Como aparece no banco"')}
       ${field('pixCity', 'Cidade do recebedor', settings.pixCity, 'required maxlength="15" placeholder="Ex.: SAO PAULO"')}
-      <p class="form-section">Preço padrão de cada produto<small>Usado para somar o valor de novas compras.</small></p>
-      ${PRODUCT_KEYS.map(k => field(`price-${k}`, esc(PRODUCTS[k].name), priceOf(k).toFixed(2), 'type="number" min="0" step="0.01"')).join('')}
+      <p class="form-section">Produtos e preços<small>O preço é usado nas novas compras. Desligue "À venda na loja" para tirar o produto da página de compra (o cadastro manual pelo painel continua com todos).</small></p>
+      ${PRODUCT_KEYS.map(k => `<div class="field settings-product"><label for="f-price-${k}">${esc(PRODUCTS[k].name)}</label><input id="f-price-${k}" name="price-${k}" type="number" min="0" step="0.01" value="${priceOf(k).toFixed(2)}">
+        <label class="sale-toggle"><input type="checkbox" name="avail-${k}" ${isAvailable(k) ? 'checked' : ''}><span>À venda na loja</span></label></div>`).join('')}
     </div>
     <p class="field-hint">Telefone como chave Pix deve ter o formato +5511999990000.</p>
     <div class="modal-actions"><button type="button" class="button button-quiet" data-close>Cancelar</button><button type="submit" class="button button-primary">Salvar configurações</button></div></form>`);
   $('#settings-form', modal).addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.target;
-    const next = { pixKey: form.pixKey.value.trim(), pixName: form.pixName.value.trim(), pixCity: form.pixCity.value.trim(), prices: Object.fromEntries(PRODUCT_KEYS.map(k => [k, Number(form[`price-${k}`].value || 0)])) };
+    const next = { pixKey: form.pixKey.value.trim(), pixName: form.pixName.value.trim(), pixCity: form.pixCity.value.trim(), prices: Object.fromEntries(PRODUCT_KEYS.map(k => [k, Number(form[`price-${k}`].value || 0)])), available: PRODUCT_KEYS.filter(k => form[`avail-${k}`].checked) };
     try {
       await setDoc(doc(db, 'settings', 'main'), { ...next, updatedAt: serverTimestamp() });
       // Preços e Pix que a página de compra mostra (a chave Pix já é pública: vai em toda cobrança).
-      await setDoc(doc(db, 'public', 'loja'), { prices: next.prices, pixKey: next.pixKey, pixName: next.pixName, pixCity: next.pixCity, updatedAt: serverTimestamp() });
+      await setDoc(doc(db, 'public', 'loja'), { prices: next.prices, available: next.available, pixKey: next.pixKey, pixName: next.pixName, pixCity: next.pixCity, updatedAt: serverTimestamp() });
       settings = next;
       modal.close();
-      notify('Configurações salvas.');
+      notify(next.available.length ? 'Configurações salvas.' : 'Configurações salvas. Nenhum produto à venda: a loja mostra "Loja em preparação".');
       render();
     } catch (e) { console.error(e); notify('Não foi possível salvar. Confira as regras do Firestore.'); }
   });
