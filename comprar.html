@@ -7,7 +7,7 @@
     <meta name="description" content="Compre o convite, a lista de presentes, o site e o organizador do casamento Entre Nós. Pagamento por Pix." />
     <meta name="referrer" content="strict-origin-when-cross-origin" />
     <!-- Só carrega código do próprio site, do Firebase e da biblioteca de QR Code. -->
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdnjs.cloudflare.com; connect-src 'self' https://*.googleapis.com; frame-src https://plancasa-d6785.firebaseapp.com; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdnjs.cloudflare.com https://cdn.jsdelivr.net; connect-src 'self' https://*.googleapis.com https://ntfy.sh; frame-src 'self' https://plancasa-d6785.firebaseapp.com; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
     <title>Comprar — Entre Nós</title>
     <link rel="icon" href="favicon.svg" type="image/svg+xml" />
     <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
@@ -35,6 +35,7 @@
       <div id="shop-content" aria-live="polite"><p class="shop-loading">Carregando...</p></div>
       <p class="shop-trust"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Pagamento só por Pix, direto no app do seu banco. Não pedimos dados de cartão nem senha de banco.</p>
     </main>
+    <dialog id="demo-dialog" class="shop-demo" aria-label="Demonstração do produto"></dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </body>
 </html>

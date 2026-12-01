@@ -25,7 +25,9 @@ const DESCRIPTIONS = {
   site: 'Página do casamento com contagem regressiva, local e confirmação de presença.',
   organizador: 'Convidados, financeiro, fornecedores, cronograma e checklist do casamento.',
 };
-const PREVIEW = { convite: 'convite.html', lista: 'lista.html', site: 'site.html' };
+// Demonstração de cada produto com o casal de exemplo (nada é gravado): páginas públicas com ?c=demo,
+// organizador com ?demo=1 e ebook gerado em PDF na hora.
+const DEMO_URL = { convite: m => `convite.html?c=demo&m=${m}`, lista: m => `lista.html?c=demo&m=${m}`, site: m => `site.html?c=demo&m=${m}`, organizador: m => `index.html?demo=1&m=${m}` };
 
 let shop = { prices: {}, available: null, pixKey: '', pixName: '', pixCity: '' };
 // Produtos à venda (o administrador liga e desliga em Configurações). Sem configuração, todos.
@@ -43,6 +45,15 @@ const supportUrl = text => (SUPPORT_WHATSAPP ? `https://wa.me/55${SUPPORT_WHATSA
 const orderRef = () => doc(db, 'pedidos', uid);
 const txidOf = id => `EN${id.replace(/[^A-Za-z0-9]/g, '')}`.slice(0, 25).toUpperCase();
 const shortCode = id => id.slice(0, 6).toUpperCase();
+
+// Aviso no celular da loja (app ntfy), se o tópico estiver configurado no painel. Vai só valor e produto,
+// sem nome nem contato do cliente. Não atrapalha a compra se falhar.
+function phoneAlert(title, message) {
+  const topic = shop.ntfyTopic;
+  if (!/^[A-Za-z0-9_-]{12,64}$/.test(topic || '')) return;
+  fetch('https://ntfy.sh/', { method: 'POST', body: JSON.stringify({ topic, title, message, tags: ['bell'], priority: 4, click: new URL('admin.html', location.href).href }) }).catch(() => {});
+}
+const productList = products => Object.keys(products || {}).filter(k => PRODUCTS[k]).map(k => PRODUCTS[k].short).join(', ');
 
 function setStep(n) {
   document.querySelectorAll('[data-step-dot]').forEach(li => { const s = Number(li.dataset.stepDot); li.classList.toggle('is-on', s === n); li.classList.toggle('is-done', s < n); });
@@ -70,8 +81,10 @@ function renderProducts() {
         <label class="shop-product-main"><input type="checkbox" ${on ? 'checked' : ''} aria-label="${esc(PRODUCTS[key].name)}">
           <span><strong>${esc(PRODUCTS[key].name)}</strong><small>${PRODUCTS[key].event === 'cha' ? 'Chá de panela' : 'Casamento'}</small><em>${esc(DESCRIPTIONS[key])}</em></span>
           <b class="shop-price">${money(priceOf(key))}</b></label>
-        <div class="shop-model"><label for="m-${key}">Modelo</label><select id="m-${key}">${Object.entries(models).map(([n, m]) => `<option value="${n}" ${Number(cart[key] || 1) === Number(n) ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select>
-          ${PREVIEW[key] ? `<a class="shop-preview" target="_blank" rel="noopener" data-preview="${key}" href="${PREVIEW[key]}?c=demo&m=${Number(cart[key] || 1)}">Ver modelo</a>` : ''}</div>
+        <div class="shop-product-foot">
+          <button type="button" class="shop-demo-link" data-demo="${key}"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="3"/></svg>Ver demonstração</button>
+          <div class="shop-model"><label for="m-${key}">Modelo</label><select id="m-${key}">${Object.entries(models).map(([n, m]) => `<option value="${n}" ${Number(cart[key] || 1) === Number(n) ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+        </div>
       </article>`;
     }).join('')}</div>
     <div class="shop-bar"><div><span>Total</span><strong id="shop-total">${money(totalOf(cart))}</strong></div><button class="button button-primary" id="to-data" ${Object.keys(cart).length ? '' : 'disabled'}>Continuar</button></div>`;
@@ -81,12 +94,52 @@ function renderProducts() {
       const key = card.dataset.product, on = card.querySelector('input').checked, model = Number(card.querySelector('select').value);
       card.classList.toggle('is-on', on);
       if (on) cart[key] = model; else delete cart[key];
-      const preview = card.querySelector('[data-preview]'); if (preview) preview.href = `${PREVIEW[key]}?c=demo&m=${model}`;
     });
     $('#shop-total').textContent = money(totalOf(cart));
     $('#to-data').disabled = !Object.keys(cart).length;
   });
   $('#to-data').addEventListener('click', () => { if (Object.keys(cart).length) { renderData(); window.scrollTo({ top: 0, behavior: 'smooth' }); } });
+  content.querySelectorAll('[data-demo]').forEach(b => b.addEventListener('click', () => openDemo(b.dataset.demo, cart[b.dataset.demo] || 1)));
+}
+
+/* ---------- Demonstração dos produtos ---------- */
+let jspdfLoading = null;
+const loadJsPdf = () => (window.jspdf ? Promise.resolve() : (jspdfLoading ||= new Promise((resolve, reject) => {
+  const script = Object.assign(document.createElement('script'), { src: 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js', onload: resolve, onerror: reject });
+  document.head.append(script);
+})));
+function openDemo(key, model = 1) {
+  const dialog = $('#demo-dialog'), models = Object.entries(modelsFor(key)), current = models.find(([n]) => Number(n) === Number(model))?.[1] || models[0][1];
+  const wide = key === 'organizador', ebook = key === 'ebook';
+  dialog.className = `shop-demo ${wide ? 'is-wide' : ''}`;
+  dialog.innerHTML = `
+    <div class="shop-demo-head"><div><p class="eyebrow">DEMONSTRAÇÃO</p><h2>${esc(PRODUCTS[key].name)}</h2></div><button type="button" class="shop-demo-close" data-close aria-label="Fechar">×</button></div>
+    <div class="shop-demo-tabs" role="tablist">${models.map(([n, m]) => `<button type="button" role="tab" data-model="${n}" aria-selected="${Number(n) === Number(model)}">${esc(m.name)}</button>`).join('')}</div>
+    <p class="shop-demo-desc">${esc(current.description || '')}. Casal de exemplo: nada do que você fizer aqui é salvo.</p>
+    ${ebook
+      ? `<div class="shop-demo-ebook"><div class="shop-demo-cover m${Number(model)}"><span>Chá de Panela</span><strong>Marina &amp; Rafael</strong><small>modelo ${esc(current.name)}</small></div>
+          <div><p>O ebook vem pronto para imprimir: brincadeiras, checklists e cartelas com o nome do casal e a data do chá.</p><button type="button" class="button button-secondary" id="demo-pdf">Baixar exemplo em PDF</button><p class="field-hint" id="demo-pdf-status"></p></div></div>`
+      : `<div class="shop-demo-stage"><iframe src="${esc(DEMO_URL[key](model))}" title="Demonstração: ${esc(PRODUCTS[key].name)}, modelo ${esc(current.name)}" loading="lazy"></iframe></div>`}
+    <div class="shop-demo-actions">${ebook ? '' : `<a class="button button-quiet" href="${esc(DEMO_URL[key](model))}" target="_blank" rel="noopener">Abrir em tela cheia</a>`}<button type="button" class="button button-primary" data-choose>Quero este modelo</button></div>`;
+  if (!dialog.open) dialog.showModal();
+  dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+  dialog.querySelectorAll('[data-model]').forEach(b => b.addEventListener('click', () => openDemo(key, Number(b.dataset.model))));
+  dialog.querySelector('[data-choose]').addEventListener('click', () => {
+    cart[key] = Number(model);
+    dialog.close();
+    renderProducts();
+    notify(`${PRODUCTS[key].short} · modelo ${current.name} escolhido.`);
+  });
+  $('#demo-pdf', dialog)?.addEventListener('click', async () => {
+    const status = $('#demo-pdf-status', dialog);
+    status.textContent = 'Gerando o PDF...';
+    try {
+      await loadJsPdf();
+      const [{ generateEbook }, { demoSite }] = await Promise.all([import('./lib/ebook.js'), import('./lib/demo.js')]);
+      generateEbook(demoSite(model), Number(model));
+      status.textContent = 'Pronto! O exemplo foi baixado.';
+    } catch (e) { console.error(e); status.textContent = 'Não foi possível gerar o exemplo agora.'; }
+  });
 }
 
 /* ---------- 2. Dados ---------- */
@@ -149,6 +202,7 @@ function renderData() {
         ...(needs('cha') ? { cha: event(form.cha) } : {}), ...(needs('casamento') ? { casamento: event(form.casamento) } : {}),
         amount: totalOf(cart), txid: txidOf(uid), status: 'aguardando', createdAt: serverTimestamp(), termsVersion: TERMS_VERSION,
       });
+      phoneAlert(`Novo pedido · ${money(totalOf(cart))}`, `${productList(cart)}. Pedido ${shortCode(uid)}: aguardando o Pix.`);
       watchOrder();
     } catch (e) {
       console.error(e);
@@ -198,7 +252,10 @@ function renderPix(order) {
     if (!confirm(`Você já pagou ${money(order.amount)} pelo Pix?`)) return;
     const support = supportUrl(message);
     const win = support ? window.open(support, '_blank', 'noopener') : null;
-    try { await updateDoc(orderRef(), { status: 'informado', paidClaimAt: serverTimestamp() }); }
+    try {
+      await updateDoc(orderRef(), { status: 'informado', paidClaimAt: serverTimestamp() });
+      phoneAlert(`Pagou? Confira o Pix de ${money(order.amount)}`, `Pedido ${shortCode(uid)} (${productList(order.products)}) avisou que pagou. Confira no banco e aprove no painel.`);
+    }
     catch (e) { console.error(e); win?.close(); notify('Não foi possível avisar agora. Tente de novo.'); }
   });
   $('#new-order')?.addEventListener('click', async () => {

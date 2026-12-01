@@ -28,7 +28,15 @@ const icons = {
 const icon = name => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${icons[name]}</svg>`;
 
 let clients = [];
-let settings = { pixKey: '', pixName: '', pixCity: '', prices: {}, available: null };
+let settings = { pixKey: '', pixName: '', pixCity: '', prices: {}, available: null, ntfyTopic: '' };
+// Avisos no celular pelo app ntfy (grátis): a loja publica no tópico quando chega pedido ou "Já paguei".
+// O tópico funciona como uma senha do canal: quem souber o nome consegue receber e mandar avisos nele.
+const NTFY_TOPIC_RE = /^[A-Za-z0-9_-]{12,64}$/;
+const newNtfyTopic = () => `entrenos-${[...crypto.getRandomValues(new Uint8Array(12))].map(b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('')}`;
+function sendNtfy(topic, title, message) {
+  // JSON na raiz do ntfy.sh, sem cabeçalhos extras (não precisa de pré-verificação de CORS).
+  return fetch('https://ntfy.sh/', { method: 'POST', body: JSON.stringify({ topic, title, message, tags: ['bell'], priority: 4, click: new URL('admin.html', location.href).href }) });
+}
 // Produtos à venda na loja (comprar.html). Sem configuração salva, todos ficam à venda.
 const isAvailable = key => !Array.isArray(settings.available) || settings.available.includes(key);
 let search = '';
@@ -841,15 +849,37 @@ function openSettings() {
         <label class="sale-toggle"><input type="checkbox" name="avail-${k}" ${isAvailable(k) ? 'checked' : ''}><span>À venda na loja</span></label></div>`).join('')}
     </div>
     <p class="field-hint">Telefone como chave Pix deve ter o formato +5511999990000.</p>
+    <p class="form-section">Avisos no celular<small>Receba um aviso no celular, mesmo com o site fechado, quando chegar um pedido ou alguém disser que pagou.</small></p>
+    <ol class="ntfy-steps">
+      <li>Instale o app <strong>ntfy</strong> (grátis): <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">Android</a> · <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">iPhone</a>.</li>
+      <li>Clique em <strong>Gerar</strong>, salve as configurações e, no app, toque em <strong>+</strong> e inscreva-se no tópico abaixo (copie e cole).</li>
+      <li>Toque em <strong>Testar</strong> para conferir se o aviso chega.</li>
+    </ol>
+    <div class="field full"><label for="f-ntfyTopic">Tópico do ntfy</label><div class="inline-input"><input id="f-ntfyTopic" name="ntfyTopic" value="${esc(settings.ntfyTopic || '')}" placeholder="Clique em Gerar" autocomplete="off" spellcheck="false"><button type="button" class="button button-secondary button-sm" id="ntfy-new">Gerar</button><button type="button" class="button button-secondary button-sm" id="ntfy-copy">Copiar</button><button type="button" class="button button-secondary button-sm" id="ntfy-test">Testar</button></div>
+      <span class="field-hint">Os avisos dizem só o valor e o produto (sem nome nem contato do cliente). Trate o tópico como uma senha: quem souber o nome também recebe os avisos. Para parar, apague o tópico e salve.</span></div>
     <div class="modal-actions"><button type="button" class="button button-quiet" data-close>Cancelar</button><button type="submit" class="button button-primary">Salvar configurações</button></div></form>`);
+  const topicInput = $('#f-ntfyTopic', modal);
+  $('#ntfy-new', modal).addEventListener('click', () => {
+    if (topicInput.value && !confirm('Gerar um tópico novo? O celular inscrito no tópico atual deixa de receber os avisos.')) return;
+    topicInput.value = newNtfyTopic();
+  });
+  $('#ntfy-copy', modal).addEventListener('click', () => (topicInput.value ? copy(topicInput.value, 'Tópico copiado. Cole no app ntfy.') : notify('Clique em Gerar primeiro.')));
+  $('#ntfy-test', modal).addEventListener('click', async () => {
+    const topic = topicInput.value.trim();
+    if (!NTFY_TOPIC_RE.test(topic)) return notify('Clique em Gerar primeiro.');
+    try { const res = await sendNtfy(topic, 'Teste da Entre Nós ♡', 'Se este aviso chegou, está tudo certo. Os pedidos vão chegar assim.'); notify(res.ok ? 'Aviso de teste enviado. Confira o celular.' : 'O ntfy recusou o aviso. Tente de novo.'); }
+    catch (e) { console.error(e); notify('Não foi possível enviar o teste. Confira a internet.'); }
+  });
   $('#settings-form', modal).addEventListener('submit', async event => {
     event.preventDefault();
     const form = event.target;
-    const next = { pixKey: form.pixKey.value.trim(), pixName: form.pixName.value.trim(), pixCity: form.pixCity.value.trim(), prices: Object.fromEntries(PRODUCT_KEYS.map(k => [k, Number(form[`price-${k}`].value || 0)])), available: PRODUCT_KEYS.filter(k => form[`avail-${k}`].checked) };
+    const ntfyTopic = form.ntfyTopic.value.trim();
+    if (ntfyTopic && !NTFY_TOPIC_RE.test(ntfyTopic)) { notify('O tópico do ntfy precisa ter de 12 a 64 letras, números, hífen ou sublinhado. Use o botão Gerar.'); return; }
+    const next = { pixKey: form.pixKey.value.trim(), pixName: form.pixName.value.trim(), pixCity: form.pixCity.value.trim(), prices: Object.fromEntries(PRODUCT_KEYS.map(k => [k, Number(form[`price-${k}`].value || 0)])), available: PRODUCT_KEYS.filter(k => form[`avail-${k}`].checked), ntfyTopic };
     try {
       await setDoc(doc(db, 'settings', 'main'), { ...next, updatedAt: serverTimestamp() });
       // Preços e Pix que a página de compra mostra (a chave Pix já é pública: vai em toda cobrança).
-      await setDoc(doc(db, 'public', 'loja'), { prices: next.prices, available: next.available, pixKey: next.pixKey, pixName: next.pixName, pixCity: next.pixCity, updatedAt: serverTimestamp() });
+      await setDoc(doc(db, 'public', 'loja'), { prices: next.prices, available: next.available, pixKey: next.pixKey, pixName: next.pixName, pixCity: next.pixCity, ntfyTopic: next.ntfyTopic, updatedAt: serverTimestamp() });
       settings = next;
       modal.close();
       notify(next.available.length ? 'Configurações salvas.' : 'Configurações salvas. Nenhum produto à venda: a loja mostra "Loja em preparação".');

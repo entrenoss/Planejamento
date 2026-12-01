@@ -82,6 +82,13 @@ Se o pagamento não aparecer, toque em **Recusar**. O motivo aparece para o clie
 
 **Avisos de pedido:** no painel, toque em **Ativar avisos** e permita as notificações. Quando chegar um pedido novo, ou quando alguém tocar em "Já paguei", aparece uma notificação com um "plim". O título da aba também mostra quantos pedidos estão esperando conferência, por exemplo "(2) Administração". Clicar no aviso abre a lista de pedidos. Os avisos funcionam enquanto o painel estiver aberto no navegador, mesmo em outra aba ou minimizado. Com o navegador fechado não há aviso, porque isso exigiria um servidor. O `avisos-sw.js` é o service worker que mostra as notificações, e só atua na página `admin.html`.
 
+**Avisos no celular (ntfy):** para receber o aviso mesmo com tudo fechado, instale o app grátis **ntfy** (Android ou iPhone). Depois, em **Configurações → Avisos no celular**: clique em **Gerar**, salve e, no app, inscreva-se no tópico gerado. O botão **Testar** manda um aviso de teste. A loja publica no tópico quando chega pedido e quando o cliente toca em "Já paguei", só com valor, produto e código do pedido (sem nome nem contato). O tópico fica em `public/loja.ntfyTopic` e funciona como uma senha do canal: quem souber o nome também recebe avisos e pode mandar avisos falsos. Um aviso falso não libera nada, porque a aprovação é sempre no painel. Para trocar o tópico, gere outro e salve.
+
+**Demonstração dos produtos:** cada produto da loja tem **Ver demonstração**, que abre uma janela com abas por modelo e o botão **Quero este modelo**.
+- Convite, lista e site usam o casal de exemplo (`?c=demo`).
+- O organizador abre em `index.html?demo=1&m=1..3`, sem login. Nada é salvo, e anexos, mensagens de suporte e a cerimonialista com IA ficam desligados (a IA responde só a versão básica, para não gastar a cota dos clientes).
+- O ebook gera um PDF de exemplo na hora.
+
 **O que fica à venda:** em **Configurações**, cada produto tem a chave **À venda na loja**. Produto desligado some da página de compra, e as regras do Firestore recusam pedidos dele mesmo se alguém alterar a página. Com todos desligados, a loja mostra "Loja em preparação". O cadastro manual pelo painel ("Novo cliente") continua com todos os produtos.
 
 ### Proteções contra fraude

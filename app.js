@@ -5,6 +5,8 @@ import { WEDDING_STYLES, CEREMONY_TYPES, VENDOR_STATUSES, BUDGET_SPLIT, checklis
 import { askAI, parseAI } from './lib/ai.js';
 
 let activeUser = null;
+// Demonstração (index.html?demo=1&m=1..3): abre sem login, com o casal de exemplo, e nada é salvo nem enviado.
+const DEMO = new URLSearchParams(location.search).has('demo');
 let plannerSlug = '';
 let plannerId = '';
 let siteRsvps = null;
@@ -594,6 +596,7 @@ function bindFeedback(page) {
     e.preventDefault();
     const type = form.dataset.feedback, button = form.querySelector('button[type="submit"]'), status = form.querySelector('.feedback-status');
     const message = form.message.value.trim(); if (message.length < 3) { form.message.focus(); return; }
+    if (DEMO) { status.textContent = 'Na demonstração as mensagens não são enviadas.'; return; }
     button.disabled = true; status.textContent = 'Enviando...';
     try {
       await addDoc(collection(db, 'feedback'), { type, subject: form.subject.value.slice(0, 80), message: message.slice(0, 2000), contact: (form.contact?.value || '').trim().slice(0, 40), uid: activeUser?.uid || '', email: activeUser?.email || '', couple: String(data.wedding.couple || '').slice(0, 120), createdAt: serverTimestamp(), status: 'novo' });
@@ -1454,6 +1457,7 @@ async function shrinkImage(file) {
   } catch { return readAsDataUrl(file); }
 }
 async function uploadAttachment(expense, file) {
+  if (DEMO) throw Object.assign(new Error('demonstração'), { userMessage: 'Na demonstração não dá para anexar arquivos. Depois da compra, é só enviar aqui.' });
   if (file.size > ATTACH_MAX) throw Object.assign(new Error('grande'), { userMessage: `${file.name} passa de 8 MB. Envie um arquivo menor ou salve no Google Drive e adicione o link.` });
   const dataUrl = await shrinkImage(file), id = uid('f'), parts = Math.ceil(dataUrl.length / ATTACH_PART);
   for (let n = 0; n < parts; n++) await setDoc(attachRef(id, n), { fileId: id, part: n, data: dataUrl.slice(n * ATTACH_PART, (n + 1) * ATTACH_PART) });
@@ -1913,6 +1917,8 @@ function page_bindSmart() {
     };
     const slow = setTimeout(() => { entry.reply.slow = true; if (!entry.reply.raw) live(); }, 5000);
     try {
+      // Na demonstração a IA não é usada (evita gastar a cota dos clientes): responde a versão básica.
+      if (DEMO) throw new Error('demonstração');
       await askAI(history, question, data, raw => { entry.reply.raw = raw; live(); });
       entry.reply.done = true; live();
       const told = parseAI(entry.reply.raw).remember;
@@ -2253,6 +2259,7 @@ function showAccessMessage(message) {
   $('#auth-error').innerHTML = `${esc(message)} <a href="cliente.html">Ir para minha área</a>`;
 }
 onAuthStateChanged(auth, async user => {
+  if (DEMO) return; // a demonstração não usa login (startDemo)
   if (stopRealtime) { stopRealtime(); stopRealtime = null; }
   activeUser = user;
   if (!user) {
@@ -2311,6 +2318,38 @@ onAuthStateChanged(auth, async user => {
     $('#auth-error').textContent = 'Não foi possível abrir o planejamento. Confira se o Firestore está criado e as regras foram publicadas.';
   }
 });
+// Abre o organizador com o casal de exemplo (Marina & Rafael) no modelo escolhido. Tudo fica só na memória:
+// sem login, save() não grava (activeUser vazio), e anexos, mensagens e IA ficam desligados.
+function startDemo() {
+  const model = [1, 2, 3].includes(Number(new URLSearchParams(location.search).get('m'))) ? Number(new URLSearchParams(location.search).get('m')) : 1;
+  const names = { 1: 'Jardim', 2: 'Rosé', 3: 'Gala' };
+  document.body.dataset.theme = `m${model}`;
+  const demo = structuredClone(defaultData);
+  demo.wedding = { ...demo.wedding, date: addDays(todayIso(), 150) };
+  demo.honeymoon = { destination: 'Maragogi, Alagoas', start: addDays(todayIso(), 151), end: addDays(todayIso(), 157), budget: 6500, saved: 2200, notes: 'Piscinas naturais e muito descanso ♡' };
+  demo.hmDestinations = [{ id: 'hd1', name: 'Maragogi, Alagoas', estimate: 6500, season: 'Setembro a março', link: '', notes: 'Mar calmo e piscinas naturais' }, { id: 'hd2', name: 'Gramado, RS', estimate: 5200, season: 'Inverno', link: '', notes: 'Fondue e friozinho' }];
+  data = normalizeData(demo);
+  try {
+    data.vendors = [
+      { ...blankRecord('vendor'), id: 'v1', name: 'Estúdio Luz & Afeto', category: 'Foto & Vídeo', status: VENDOR_STATUSES[1] || 'Pesquisando', contact: 'Júlia', price: 4800, discount: 300 },
+      { ...blankRecord('vendor'), id: 'v2', name: 'Buffet Sabor da Casa', category: 'Comidas & Buffet', status: VENDOR_STATUSES[VENDOR_STATUSES.length - 1] || 'Contratado', contact: 'Sr. Antônio', price: 6800, discount: 0 },
+    ];
+  } catch (e) { console.warn('Fornecedores de exemplo indisponíveis', e); }
+  aiWarned = true;
+  $('#auth-panel').hidden = true;
+  $('#app-shell').hidden = false;
+  ['#user-avatar', '#sign-out'].forEach(s => { const el = $(s); if (el) el.hidden = true; });
+  if ($('#topbar-details')) $('#topbar-details').hidden = false;
+  const bar = document.createElement('div');
+  bar.className = 'demo-bar';
+  // Dentro da janela da loja (iframe) o botão de compra já está fora; aberta direto, a faixa leva para a loja.
+  const embedded = window.top !== window;
+  bar.innerHTML = `<span><strong>Demonstração</strong> · modelo ${names[model]} · pode clicar à vontade, nada é salvo.</span>${embedded ? '' : '<a class="button button-primary" href="comprar.html?produto=organizador">Quero o organizador</a>'}`;
+  document.body.prepend(bar);
+  document.body.classList.add('is-demo');
+  render();
+  updateProgress();
+}
 function normalizeData(saved = {}) {
   const result = Object.fromEntries(Object.entries(defaultData).map(([key, value]) => [
     key,
@@ -2329,3 +2368,6 @@ function normalizeData(saved = {}) {
   return result;
 }
 setInterval(updateCountdown, 1000);
+
+// Demonstração: começa depois de todo o arquivo carregado.
+if (DEMO) startDemo();
