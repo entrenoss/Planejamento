@@ -1,10 +1,16 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword, updatePassword, deleteUser } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
-import { doc, getDoc, getDocs, setDoc, deleteDoc, collection, onSnapshot, writeBatch, serverTimestamp, query, orderBy, limit } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
-import { auth, db, firebaseConfig, isAdmin, loginToEmail } from './lib/firebase.js';
+import { getFirestore, doc, getDoc, getDocs, setDoc, deleteDoc, collection, onSnapshot, writeBatch, serverTimestamp, query, orderBy, limit } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
+import { firebaseConfig, isAdmin, loginToEmail } from './lib/firebase.js';
 import { PRODUCTS, PRODUCT_KEYS, TEMPLATES, STATUS, slugify, money, dateLong, esc, productLink, modelsFor, modelName } from './lib/catalog.js';
 import { pixPayload, qrSvg } from './lib/pix.js';
 import { PHOTO_SLOTS, CUSTOM_GROUPS } from './lib/content.js';
+
+// Login próprio do painel: a sessão do administrador fica separada da área do cliente e do organizador.
+// Assim, entrar como cliente em outra aba não derruba o painel (e o painel não desloga o cliente).
+const panelApp = initializeApp(firebaseConfig, 'painel');
+const auth = getAuth(panelApp);
+const db = getFirestore(panelApp);
 
 // Segunda instância do Auth: cria e gerencia contas de clientes sem desconectar o administrador.
 const clientAuth = getAuth(initializeApp(firebaseConfig, 'gestao-clientes'));
