@@ -52,3 +52,5 @@
   .hub-panels { grid-template-columns: 1fr; }
   #admin-link { display: none; }
 }
+/* Depois do primeiro desenho, as atualizações (confirmações, presentes) não repetem a animação de entrada */
+.hub-page .page-content.is-static > *, .hub-page .page-content.is-static .products-grid > .product-card { animation: none; }

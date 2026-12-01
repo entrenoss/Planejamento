@@ -22,6 +22,7 @@ const descriptions = {
 };
 
 let account = null, site = null, rsvps = [], reservas = [], gifts = [], unsubscribers = [], toastTimer;
+let animated = false; // a animação de entrada roda só no primeiro desenho (as atualizações em tempo real não piscam)
 
 function notify(message) { const t = $('#toast'); t.textContent = message; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2600); }
 async function copy(text, message = 'Link copiado.') { try { await navigator.clipboard.writeText(text); notify(message); } catch { prompt('Copie o texto abaixo:', text); } }
@@ -41,6 +42,8 @@ function render() {
     return `<article class="card product-card ${paid ? '' : 'is-locked'}"><div class="product-card-head"><span class="product-icon">${icon(key)}</span><div><h3>${esc(PRODUCTS[key].name)}</h3><span class="model-tag">Modelo ${esc(model)}</span></div></div><p>${descriptions[key]}</p><div class="row-buttons">${actions}</div></article>`;
   };
   const hasRsvp = products.some(k => ['convite', 'site'].includes(k)), hasGifts = products.includes('lista');
+  $('#page-content').classList.toggle('is-static', animated);
+  animated = true;
   $('#page-content').innerHTML = `
     <div class="page-heading"><div><p class="eyebrow">ÁREA DO CLIENTE</p><h1>Olá, ${esc(account.couple)}.</h1><p>${paid ? 'Tudo liberado. Compartilhe os links com seus convidados.' : 'Seu pedido está aguardando a confirmação do pagamento.'}</p></div></div>
     ${!paid && account.status !== 'cancelado' ? `<section class="card pay-card">${account.pix ? `<div class="pix-qr">${qrSvg(account.pix)}</div>` : ''}<div><h2>Pagamento pendente · ${money(account.amount)}</h2><p>${account.pix ? 'Pague pelo Pix lendo o QR Code ou usando o código copia e cola. A liberação é feita assim que confirmarmos o pagamento.' : 'Combine o pagamento pelo WhatsApp. A liberação é feita assim que confirmarmos.'}</p>${account.pix ? '<button class="button button-primary" data-copy-pix>Copiar código Pix</button>' : ''}</div></section>` : ''}
@@ -79,7 +82,7 @@ $('#auth-form').addEventListener('submit', async event => {
 $('#sign-out').addEventListener('click', () => signOut(auth));
 
 onAuthStateChanged(auth, async user => {
-  unsubscribers.forEach(stop => stop()); unsubscribers = [];
+  unsubscribers.forEach(stop => stop()); unsubscribers = []; animated = false;
   if (!user) { $('#app-shell').hidden = true; $('#auth-panel').hidden = false; return; }
   $('#auth-panel').hidden = true; $('#app-shell').hidden = false;
   $('#admin-link').hidden = !isAdmin(user);
