@@ -156,7 +156,7 @@ let askThread = [], askMemory = {}, aiWarned = false, askBusy = false; // conver
 let dayTrack = 'Tudo';
 let dayTab = 'roteiro'; // Cerimônia do casamento: 'roteiro' (roteiro do dia) ou 'cerimonial'
 const contractStatuses = ['Sem contrato', 'Enviado para assinatura', 'Assinado'];
-const tracks = ['Geral', 'Noiva', 'Noivo'];
+const tracks = ['Geral', 'Noiva', 'Noivo', 'Equipe'];
 const people = g => 1 + Number(g.companions || 0) + Number(g.children || 0);
 const sameName = (a, b) => slugOf(a).replace(/[^a-z0-9]/g, '') === slugOf(b).replace(/[^a-z0-9]/g, '');
 const waLink = (phone, text) => { const n = String(phone || '').replace(/\D/g, '').replace(/^(?!55)(\d{10,11})$/, '55$1'); return `https://wa.me/${n}?text=${encodeURIComponent(text)}`; };
@@ -655,11 +655,44 @@ function dayDTimeline() {
   const wedding = data.wedding.date;
   const items = [
     ...data.ceremonial.map(c => ({ time: hourOf(c.time), title: c.title, who: c.responsible || '', kind: 'cerimonial', track: c.track || 'Geral', done: c.status === 'Concluído' })),
-    ...(data.vendors || []).filter(v => v.status === 'Contratado' && v.arrival).map(v => ({ time: hourOf(v.arrival), title: `Chegada: ${v.name}`, who: v.contact || v.name, kind: 'fornecedor', track: 'Equipe' })),
+    ...(data.vendors || []).filter(v => v.status === 'Contratado' && v.arrival).map(v => ({ time: hourOf(v.arrival), title: `Chegada e montagem: ${v.name}`, who: [v.role || v.category, v.contact].filter(Boolean).join(' · '), kind: 'fornecedor', track: 'Equipe' })),
     ...data.tasks.filter(t => wedding && t.date === wedding).map(t => ({ time: hourOf(t.time), title: t.title, who: t.responsible || '', kind: 'tarefa', track: 'Geral', done: t.status === 'Concluído' })),
     ...data.places.filter(p => p.time).map(p => ({ time: hourOf(p.time), title: p.name, who: p.address, kind: 'lugar', track: 'Geral' })),
   ];
   return items.sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+}
+// Fornecedores do dia: os contratados e os gastos do financeiro que ainda não viraram fornecedor
+// (fora o que não vai ao local, como vestido, alianças e lembrancinhas).
+const DAY_ROLES = ['Decoração', 'Banda', 'DJ', 'Iluminação', 'Buffet', 'Foto e vídeo', 'Bolo e doces', 'Bar', 'Cerimonial', 'Beleza', 'Mobiliário'];
+const ROLE_CATEGORY = { Decoração: 'Decoração & Cenografia', Banda: 'Banda & DJ', DJ: 'Banda & DJ', Buffet: 'Comidas & Buffet', 'Bolo e doces': 'Comidas & Buffet', Bar: 'Comidas & Buffet', 'Foto e vídeo': 'Audiovisual', Beleza: 'Trajes & Beleza' };
+const SETUP_ROLES = [['Decoração', /decora|cenograf|flor|arranjo/], ['Banda', /banda|music/], ['DJ', /\bdj\b/], ['Iluminação', /ilumina|\bluz\b|\bled\b/]];
+const NOT_ON_SITE = /vestido|terno|traje|sapato|alianc|anel|joia|lembranc|convite|lua de mel|passage|hotel|hosped|cartorio|document|taxa|presente/;
+function dayVendors() {
+  const vendors = (data.vendors || []).filter(v => v.status === 'Contratado').sort((a, b) => (a.arrival || '99').localeCompare(b.arrival || '99'));
+  const linked = new Set((data.vendors || []).map(v => v.expenseId).filter(Boolean));
+  const expenses = data.expenses.filter(e => !linked.has(e.id) && !e.skipDay && !NOT_ON_SITE.test(normalizeKey(`${e.description} ${e.category}`)));
+  const textOf = (name, category, role) => { const n = normalizeKey(name || ''); return role ? `${normalizeKey(role)} ${n}` : /banda|music|\bdj\b/.test(n) ? n : `${n} ${normalizeKey(category || '')}`; };
+  const texts = [...vendors.map(v => textOf(v.name, v.category, v.role)), ...expenses.map(e => textOf(e.description, e.category))];
+  const missing = SETUP_ROLES.filter(([, re]) => !texts.some(t => re.test(t))).map(([role]) => role);
+  return { vendors, expenses, missing };
+}
+function openDayVendor(id, role = '') {
+  const v = id ? data.vendors.find(x => x.id === id) : null, r = v || { role };
+  openModal(v ? `Dia do casamento: ${v.name}` : 'Fornecedor do dia', [
+    field('name', 'Fornecedor', r.name || '', 'text', null, true, { required: true, placeholder: 'Ex.: Banda Fulano, Luz & Cia' }),
+    `<div class="field full"><label for="field-role">O que faz no dia</label><input id="field-role" name="role" value="${esc(r.role || '')}" placeholder="Ex.: Iluminação" autocomplete="off"><div class="who-chips" id="role-chips" aria-label="Sugestões"></div></div>`,
+    field('arrival', 'Chegada para montar', r.arrival || '', 'time'),
+    field('contact', 'Contato', r.contact || '', 'text', null, false, { placeholder: 'Nome de quem vem' }),
+    field('phone', 'WhatsApp', r.phone || '', 'tel', null, false, { placeholder: '(11) 99999-0000' }),
+  ].join(''), values => {
+    const role = values.role.trim();
+    if (v) { Object.assign(v, values, { role }); save('Fornecedor atualizado.', false); return; }
+    const category = ROLE_CATEGORY[role] || role || 'Outros';
+    if (!allExpenseCategories().includes(category)) data.customCategories = [...(data.customCategories || []), category];
+    (data.vendors ||= []).push({ ...blankRecord('vendor'), id: uid('v'), ...values, role, category, status: 'Contratado' });
+    save(`${values.name} adicionado aos fornecedores do dia.`, false);
+  });
+  bindChipSuggestions($('#field-role'), $('#role-chips'), () => DAY_ROLES);
 }
 function personScripts() {
   const map = new Map();
@@ -700,20 +733,20 @@ function exportDayDPdf() {
   pdfFooter(doc); doc.save('dia-do-casamento.pdf'); notify('Dia do casamento exportado em PDF.');
 }
 function renderDayD() {
-  const countdown = countdownState(), fullTimeline = dayDTimeline(), timeline = fullTimeline.filter(i => dayTrack === 'Tudo' || i.track === dayTrack || (i.track === 'Geral' && dayTrack !== 'Equipe')), hiredVendors = (data.vendors || []).filter(v => v.status === 'Contratado');
+  const countdown = countdownState(), fullTimeline = dayDTimeline(), timeline = fullTimeline.filter(i => dayTrack === 'Tudo' || i.track === dayTrack), day = dayVendors();
   const tel = phone => String(phone || '').replace(/[^\d+]/g, '');
   const kitDone = data.kit.filter(k => k.done).length;
   const tabs = `<div class="custom-tabs view-tabs" role="tablist"><button type="button" role="tab" data-day-tab="roteiro" aria-selected="${dayTab === 'roteiro'}">Roteiro do dia</button><button type="button" role="tab" data-day-tab="cerimonial" aria-selected="${dayTab === 'cerimonial'}">Cerimonial</button></div>`;
   if (dayTab === 'cerimonial') return `${heading('DIA DO CASAMENTO', 'Cerimônia do casamento.', 'O passo a passo do dia, com horários, responsáveis e orientações para a equipe.', `<button class="button button-secondary" data-action="export-ceremonial">${icon('download')}Exportar PDF</button><button class="button button-primary" data-action="add-ceremonial">${icon('plus')}Adicionar horário</button>`)}${tabs}${renderCeremonial()}`;
   return `${heading('DIA DO CASAMENTO', 'Cerimônia do casamento.', 'O roteiro do grande dia, a equipe, os endereços e o que fazer se algo sair do plano.', `<button class="button button-secondary" data-action="export-dayd">${icon('download')}Exportar PDF</button><button class="button button-primary" data-action="person-scripts">${icon('users')}Roteiro por pessoa</button>`)}
   ${tabs}
-  <div class="summary-row"><span class="summary-chip">${countdown.unknown ? 'Data a definir' : countdown.complete ? 'Casamento realizado ♡' : `Faltam <strong>${countdown.days}</strong> dias`}</span><span class="summary-chip">Na linha do tempo <strong>${timeline.length}</strong></span><span class="summary-chip">Fornecedores com horário <strong>${hiredVendors.filter(v => v.arrival).length}/${hiredVendors.length}</strong></span><span class="summary-chip">Kit separado <strong>${kitDone}/${data.kit.length}</strong></span></div>
+  <div class="summary-row"><span class="summary-chip">${countdown.unknown ? 'Data a definir' : countdown.complete ? 'Casamento realizado ♡' : `Faltam <strong>${countdown.days}</strong> dias`}</span><span class="summary-chip">Na linha do tempo <strong>${timeline.length}</strong></span><span class="summary-chip">Fornecedores com horário <strong>${day.vendors.filter(v => v.arrival).length}/${day.vendors.length + day.expenses.length}</strong></span><span class="summary-chip">Kit separado <strong>${kitDone}/${data.kit.length}</strong></span></div>
   <div class="dayd-grid">
-    <article class="card panel dayd-timeline"><div class="panel-head"><div><h2 class="panel-title">Linha do tempo do dia</h2><p class="panel-subtitle">${dayTrack === 'Noiva' ? 'Cronograma da noiva (com os momentos de todos)' : dayTrack === 'Noivo' ? 'Cronograma do noivo (com os momentos de todos)' : dayTrack === 'Equipe' ? 'Chegada e montagem dos fornecedores' : 'Cerimonial, fornecedores e tarefas do dia, em ordem'}</p></div><button class="text-button" data-day-tab="cerimonial">Editar cerimonial →</button></div>
-      <div class="custom-tabs view-tabs track-tabs" role="tablist">${['Tudo', 'Noiva', 'Noivo', 'Equipe'].map(t => `<button type="button" role="tab" data-day-track="${t}" aria-selected="${dayTrack === t}">${t}</button>`).join('')}</div>
-      ${timeline.length ? `<ol class="dayd-list">${timeline.map(i => `<li class="dayd-${i.kind} ${i.done ? 'is-done' : ''}"><span class="dayd-time">${esc(i.time || '—')}</span><span class="dayd-mark" aria-hidden="true"></span><span><strong>${esc(i.title)}${i.track === 'Noiva' || i.track === 'Noivo' ? ` <em class="track-tag track-${slugOf(i.track)}">${i.track}</em>` : ''}</strong>${i.who ? `<small>${esc(i.who)}</small>` : ''}</span></li>`).join('')}</ol>` : empty(fullTimeline.length ? 'Nada neste cronograma ainda. No Cerimonial do casamento, escolha "Noiva" ou "Noivo" em "Cronograma de quem".' : 'Monte o cerimonial do dia e defina o horário de chegada dos fornecedores.')}</article>
-    <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Chegada dos fornecedores</h2><p class="panel-subtitle">Horário combinado com cada um</p></div></div>
-      ${hiredVendors.length ? `<div class="dayd-rows">${hiredVendors.map(v => `<div class="dayd-row"><span><strong>${esc(v.name)}</strong><small>${esc(v.category)}${v.contact ? ` · ${esc(v.contact)}` : ''}</small></span><input type="time" value="${esc(v.arrival || '')}" data-vendor-arrival="${v.id}" aria-label="Chegada de ${esc(v.name)}">${v.phone ? `<a class="icon-button" href="${esc(waLink(v.phone, `Oi! Confirmando a chegada no casamento de ${data.wedding.couple}${v.arrival ? ` às ${v.arrival}` : ''}.`))}" target="_blank" rel="noopener" aria-label="WhatsApp">${icon('chat')}</a>` : ''}</div>`).join('')}</div>` : `<p class="priority-empty">Os fornecedores contratados na aba <button class="text-button" data-go="fornecedores">Fornecedores</button> aparecem aqui.</p>`}</article>
+    <article class="card panel dayd-timeline"><div class="panel-head"><div><h2 class="panel-title">Linha do tempo do dia</h2><p class="panel-subtitle">${{ Geral: 'O que não é só da noiva, do noivo ou dos fornecedores', Noiva: 'Só o cronograma da noiva', Noivo: 'Só o cronograma do noivo', Equipe: 'Chegada e montagem dos fornecedores' }[dayTrack] || 'Cerimonial, fornecedores e tarefas do dia, em ordem'}</p></div><button class="text-button" data-day-tab="cerimonial">Editar cerimonial →</button></div>
+      <div class="custom-tabs view-tabs track-tabs" role="tablist">${['Tudo', 'Geral', 'Noiva', 'Noivo', 'Equipe'].map(t => `<button type="button" role="tab" data-day-track="${t}" aria-selected="${dayTrack === t}">${t}</button>`).join('')}</div>
+      ${timeline.length ? `<ol class="dayd-list">${timeline.map(i => `<li class="dayd-${i.kind} ${i.done ? 'is-done' : ''}"><span class="dayd-time">${esc(i.time || '—')}</span><span class="dayd-mark" aria-hidden="true"></span><span><strong>${esc(i.title)}${dayTrack === 'Tudo' && i.kind !== 'fornecedor' && i.track !== 'Geral' ? ` <em class="track-tag track-${slugOf(i.track)}">${i.track}</em>` : ''}</strong>${i.who ? `<small>${esc(i.who)}</small>` : ''}</span></li>`).join('')}</ol>` : empty(!fullTimeline.length ? 'Monte o cerimonial do dia e defina o horário de chegada dos fornecedores.' : dayTrack === 'Equipe' ? 'Defina o horário de chegada dos fornecedores ao lado, ou marque horários do Cerimonial como "Equipe".' : `Nada neste cronograma ainda. No Cerimonial do casamento, escolha "${dayTrack}" em "Cronograma de quem".`)}</article>
+    <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Chegada dos fornecedores</h2><p class="panel-subtitle">Quem vem montar e o horário combinado, em ordem de chegada</p></div><button class="text-button" data-action="add-day-vendor">+ Fornecedor</button></div>
+      ${day.vendors.length || day.expenses.length || day.missing.length ? `<div class="dayd-rows">${day.vendors.map(v => `<div class="dayd-row ${v.arrival ? '' : 'is-missing'}"><span><strong>${esc(v.name)}</strong><small>${esc(v.role || v.category)}${v.contact ? ` · ${esc(v.contact)}` : ''}${v.arrival ? '' : ' · falta combinar o horário'}</small></span><input type="time" value="${esc(v.arrival || '')}" data-vendor-arrival="${v.id}" aria-label="Chegada de ${esc(v.name)}">${v.phone ? `<a class="icon-button" href="${esc(waLink(v.phone, `Oi! Confirmando a chegada no casamento de ${data.wedding.couple}${v.arrival ? ` às ${v.arrival}` : ''}.`))}" target="_blank" rel="noopener" aria-label="WhatsApp">${icon('chat')}</a>` : ''}<div class="row-actions"><button data-action="edit-day-vendor" data-id="${v.id}" aria-label="Editar">${icon('edit')}</button></div></div>`).join('')}${day.expenses.map(e => `<div class="dayd-row is-missing"><span><strong>${esc(e.description)}</strong><small>${esc(e.category)} · do financeiro · falta combinar o horário</small></span><input type="time" data-expense-arrival="${e.id}" aria-label="Chegada de ${esc(e.description)}"><div class="row-actions"><button data-action="skip-day-expense" data-id="${e.id}" aria-label="Não vem no dia" title="Não vem no dia">${icon('trash')}</button></div></div>`).join('')}${day.missing.map(role => `<div class="dayd-row is-pending"><span><strong>${role}</strong><small>Quem vai montar? Ainda sem fornecedor e horário</small></span><button type="button" class="button button-secondary button-sm" data-action="add-day-vendor" data-id="${role}">Adicionar</button></div>`).join('')}</div>` : `<p class="priority-empty">Adicione quem vem montar no dia (decoração, banda, DJ, iluminação...) ou contrate na aba <button class="text-button" data-go="fornecedores">Fornecedores</button>.</p>`}</article>
     <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Contatos de emergência</h2><p class="panel-subtitle">Quem chamar se precisar</p></div><button class="text-button" data-action="add-contact">+ Contato</button></div>
       ${data.emergencyContacts.length ? `<div class="dayd-rows">${data.emergencyContacts.map(c => `<div class="dayd-row"><span><strong>${esc(c.name)}</strong><small>${esc(c.role || 'Contato')} · ${esc(c.phone)}</small></span><a class="icon-button" href="tel:${esc(tel(c.phone))}" aria-label="Ligar">${icon('phone')}</a><a class="icon-button" href="${esc(waLink(c.phone, ''))}" target="_blank" rel="noopener" aria-label="WhatsApp">${icon('chat')}</a><div class="row-actions"><button data-action="edit-contact" data-id="${c.id}" aria-label="Editar">${icon('edit')}</button><button data-action="delete-contact" data-id="${c.id}" aria-label="Excluir">${icon('trash')}</button></div></div>`).join('')}</div>` : '<p class="priority-empty">Cerimonialista, padrinhos, motorista, alguém da família... quem resolve as coisas no dia.</p>'}</article>
     <article class="card panel"><div class="panel-head"><div><h2 class="panel-title">Endereços</h2><p class="panel-subtitle">Making of, cerimônia, festa, hotel</p></div><button class="text-button" data-action="add-place">+ Endereço</button></div>
@@ -1737,6 +1770,9 @@ function bindPageEvents() {
     if (action === 'print-ceremony') exportCeremonyPdf();
     if (action === 'export-ceremony') exportCeremonyPdf();
     if (action === 'export-ceremonial') exportCeremonialPdf();
+    if (action === 'add-day-vendor') openDayVendor(null, id || '');
+    if (action === 'edit-day-vendor') openDayVendor(id);
+    if (action === 'skip-day-expense') { const e = data.expenses.find(x => x.id === id); if (e) { e.skipDay = true; save('Tirado da chegada dos fornecedores.', false); render(); } }
     if (action === 'export-finance') exportFinancePdf();
     if (action === 'export-checklist') exportChecklistPdf();
     if (action === 'export-timeline') exportTimelinePdf();
@@ -1819,6 +1855,7 @@ function page_bindSmart() {
     };
     document.addEventListener('pointermove', move); document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
   }));
+  page.querySelectorAll('[data-expense-arrival]').forEach(input => input.addEventListener('change', () => { const e = data.expenses.find(x => x.id === input.dataset.expenseArrival); if (!e || !input.value) return; (data.vendors ||= []).push({ ...blankRecord('vendor'), id: uid('v'), name: e.description, category: e.category, status: 'Contratado', price: Number(e.planned || 0), expenseId: e.id, arrival: input.value }); save('Horário de chegada salvo.', false); render(); }));
   page.querySelectorAll('[data-vendor-arrival]').forEach(input => input.addEventListener('change', () => { const v = data.vendors.find(x => x.id === input.dataset.vendorArrival); if (v) { v.arrival = input.value; save('Horário de chegada salvo.', false); render(); } }));
   page.querySelectorAll('[data-kit-check]').forEach(input => input.addEventListener('change', () => { const k = data.kit.find(x => x.id === input.dataset.kitCheck); if (k) { k.done = input.checked; save('', false); render(); } }));
   page.querySelectorAll('[data-pack-check]').forEach(input => input.addEventListener('change', () => { const k = data.hmPacking.find(x => x.id === input.dataset.packCheck); if (k) { k.done = input.checked; save('', false); render(); } }));
