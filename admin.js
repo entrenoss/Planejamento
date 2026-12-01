@@ -1,6 +1,6 @@
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js';
 import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, createUserWithEmailAndPassword, updatePassword, deleteUser } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js';
-import { doc, getDoc, getDocs, setDoc, deleteDoc, collection, onSnapshot, writeBatch, serverTimestamp, query, orderBy } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
+import { doc, getDoc, getDocs, setDoc, deleteDoc, collection, onSnapshot, writeBatch, serverTimestamp, query, orderBy, limit } from 'https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js';
 import { auth, db, firebaseConfig, isAdmin, loginToEmail } from './lib/firebase.js';
 import { PRODUCTS, PRODUCT_KEYS, TEMPLATES, STATUS, slugify, money, dateLong, esc, productLink, modelsFor, modelName } from './lib/catalog.js';
 import { pixPayload, qrSvg } from './lib/pix.js';
@@ -27,6 +27,7 @@ let search = '';
 let statusFilter = 'todos';
 let stopClients = null;
 let feedback = [], stopFeedback = null, feedbackTab = 'abertas'; // Mensagens de Ajuda & suporte e Sugestões do organizador
+let orders = [], stopOrders = null, ordersFilter = 'informado'; // Pedidos da página de compra
 let toastTimer;
 
 function notify(message) { const t = $('#toast'); t.textContent = message; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2800); }
@@ -77,7 +78,7 @@ function render() {
   const count = status => clients.filter(c => c.status === status).length;
   const stat = (iconName, label, value, foot) => `<article class="card stat-card"><div class="stat-top"><span class="stat-icon">${icon(iconName)}</span><span>${label}</span></div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></article>`;
   const rows = visible.map(c => `<tr data-open="${esc(c.uid)}">
-    <td><div class="client-cell"><strong>${esc(c.couple)}</strong><small>${esc(c.slug)}</small></div></td>
+    <td><div class="client-cell"><strong>${esc(c.couple)}</strong><small>${esc(c.slug)}${c.origin === 'site' ? ' · comprou pelo site' : ''}</small></div></td>
     <td><span class="muted-cell">${esc(c.username)}</span></td>
     <td><div class="product-chips">${Object.keys(c.products || {}).filter(k => PRODUCTS[k]).map(k => `<span class="product-chip">${esc(PRODUCTS[k].short)} <em>${esc(modelName(k, c.products[k]))}</em></span>`).join('')}</div></td>
     <td>${money(c.amount)}</td>
@@ -139,6 +140,131 @@ function openFeedback() {
     try { await deleteDoc(doc(db, 'feedback', b.dataset.fbDelete)); notify('Mensagem excluída.'); }
     catch (e) { console.error(e); notify('Não foi possível excluir.'); }
   }));
+}
+
+/* ---------- Pedidos feitos pela página de compra (comprar.html) ---------- */
+// O cliente monta o pedido e paga o Pix. Aqui o administrador confere no banco e aprova: isso cria o acesso
+// (mesmo fluxo do "Novo cliente", já como pago) e grava usuário e senha no pedido, que aparecem na página do cliente.
+const ORDER_STATUS = {
+  informado: ['Cliente diz que pagou', 'badge-pendente'], aguardando: ['Aguardando Pix', 'badge-pendente'],
+  pago: ['Aprovado e liberado', 'badge-pago'], recusado: ['Recusado', 'badge-cancelado'],
+};
+const expectedAmount = products => Object.keys(products || {}).filter(k => PRODUCTS[k]).reduce((n, k) => n + Math.round(priceOf(k) * 100), 0) / 100;
+const orderCode = id => String(id).slice(0, 6).toUpperCase();
+const orderWhen = (o, key = 'createdAt') => (o[key]?.toDate ? o[key].toDate().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+function updateOrdersBadge() {
+  const n = orders.filter(o => o.status === 'informado').length, badge = $('#orders-count');
+  if (badge) { badge.textContent = n; badge.hidden = !n; }
+}
+function openOrders() {
+  const list = orders.filter(o => ordersFilter === 'todos' || o.status === ordersFilter);
+  const tabs = [['informado', 'Para conferir'], ['aguardando', 'Aguardando Pix'], ['pago', 'Aprovados'], ['recusado', 'Recusados'], ['todos', 'Todos']];
+  const card = o => {
+    const [label, tone] = ORDER_STATUS[o.status] || [o.status, ''];
+    const expected = expectedAmount(o.products), open = ['aguardando', 'informado'].includes(o.status);
+    const mismatch = open && Math.round(expected * 100) !== Math.round(Number(o.amount) * 100);
+    return `<article class="feedback-card ${o.status === 'recusado' ? 'is-done' : ''}">
+      <header><span class="badge ${tone}">${esc(label)}</span><strong>${esc(o.couple || '')} · ${money(o.amount)}</strong><small>${esc(orderWhen(o))}</small></header>
+      <p class="feedback-from">${esc(productNames(o.products).join(' · '))}</p>
+      ${mismatch ? `<div class="pix-warning">Atenção: pelos preços atuais este pedido daria ${money(expected)}. Cobre e confira o valor certo antes de aprovar.</div>` : ''}
+      <p class="feedback-from">Pedido ${esc(orderCode(o.id))} · identificador do Pix ${esc(o.txid || '')}${o.paidClaimAt ? ` · avisou que pagou em ${esc(orderWhen(o, 'paidClaimAt'))}` : ''}</p>
+      <p class="feedback-from">WhatsApp ${esc(o.phone || '')} · ${esc(o.email || '')}${o.refusedReason ? ` · Motivo: ${esc(o.refusedReason)}` : ''}</p>
+      <div class="feedback-buttons">
+        ${open ? `<button type="button" class="button button-primary button-sm" data-approve="${esc(o.id)}">Aprovar e liberar</button><button type="button" class="button button-secondary button-sm" data-refuse="${esc(o.id)}">Recusar</button>` : ''}
+        ${o.phone ? `<a class="button button-secondary button-sm" href="${esc(whatsappUrl(o.phone, `Olá, ${o.couple}! Aqui é da Entre Nós, sobre o pedido ${orderCode(o.id)}.`))}" target="_blank" rel="noopener">WhatsApp</a>` : ''}
+        ${o.clientUid && clients.some(c => c.uid === o.clientUid) ? `<button type="button" class="button button-secondary button-sm" data-order-client="${esc(o.clientUid)}">Ver cliente</button>` : ''}
+        ${o.status === 'recusado' ? `<button type="button" class="button button-danger-ghost button-sm" data-order-delete="${esc(o.id)}">Excluir</button>` : ''}
+      </div>
+    </article>`;
+  };
+  const modal = openModal(`${modalHead('LOJA', 'Pedidos do site')}
+    <p class="field-hint" style="margin-top:0">Só aprove depois de ver o Pix na conta, com o valor exato. A aprovação cria o acesso e mostra usuário e senha na página do cliente na hora.</p>
+    <div class="custom-tabs" role="tablist">${tabs.map(([k, l]) => `<button type="button" role="tab" data-order-tab="${k}" aria-selected="${ordersFilter === k}">${l} (${k === 'todos' ? orders.length : orders.filter(o => o.status === k).length})</button>`).join('')}</div>
+    <div class="feedback-list">${list.length ? list.map(card).join('') : '<p class="muted-cell">Nenhum pedido aqui.</p>'}</div>`);
+  modal.dataset.view = 'orders';
+  modal.querySelectorAll('[data-order-tab]').forEach(b => b.addEventListener('click', () => { ordersFilter = b.dataset.orderTab; openOrders(); }));
+  modal.querySelectorAll('[data-order-client]').forEach(b => b.addEventListener('click', () => openDetail(b.dataset.orderClient)));
+  modal.querySelectorAll('[data-approve]').forEach(b => b.addEventListener('click', () => openApprove(b.dataset.approve)));
+  modal.querySelectorAll('[data-refuse]').forEach(b => b.addEventListener('click', () => refuseOrder(b.dataset.refuse)));
+  modal.querySelectorAll('[data-order-delete]').forEach(b => b.addEventListener('click', async () => {
+    if (!confirm('Excluir este pedido recusado?')) return;
+    try { await deleteDoc(doc(db, 'pedidos', b.dataset.orderDelete)); notify('Pedido excluído.'); } catch (e) { console.error(e); notify('Não foi possível excluir.'); }
+  }));
+}
+
+// Tela de conferência: o botão só libera depois de marcar que o Pix foi visto no banco.
+function openApprove(id) {
+  const o = orders.find(x => x.id === id);
+  if (!o || !['aguardando', 'informado'].includes(o.status)) return openOrders();
+  const expected = expectedAmount(o.products);
+  const modal = openModal(`<form id="approve-form">${modalHead('CONFERIR PAGAMENTO', o.couple)}
+    <div class="detail-grid">
+      <div class="detail-item"><span>Valor do pedido</span><strong>${money(o.amount)}</strong></div>
+      <div class="detail-item"><span>Pelos preços atuais</span><strong>${money(expected)}</strong></div>
+      <div class="detail-item"><span>Identificador do Pix</span><strong>${esc(o.txid || '')}</strong></div>
+      <div class="detail-item"><span>Pedido feito em</span><strong>${esc(orderWhen(o))}</strong></div>
+    </div>
+    <p class="detail-section-title">Produtos</p><p class="feedback-from">${esc(productNames(o.products).join(' · '))}</p>
+    <div class="pix-warning">Abra o app do banco e confira se entrou um Pix de <strong>${money(o.amount)}</strong> depois de ${esc(orderWhen(o))}. Não aprove por comprovante enviado no WhatsApp: comprovante pode ser falsificado. Só vale o dinheiro na conta.</div>
+    <label style="display:flex;align-items:flex-start;gap:10px;margin-top:14px;font-size:14px;cursor:pointer"><input type="checkbox" id="approve-check" style="width:18px;height:18px;accent-color:var(--accent)"> <span>Conferi no app do banco: o Pix de ${money(o.amount)} caiu na conta.</span></label>
+    <p class="auth-error" id="approve-error" role="alert"></p>
+    <div class="modal-actions"><button type="button" class="button button-quiet" data-back>Voltar</button><button type="submit" class="button button-primary" id="approve-submit" disabled>Aprovar e liberar acesso</button></div></form>`);
+  const form = $('#approve-form', modal), button = $('#approve-submit', modal);
+  $('#approve-check', modal).addEventListener('change', e => { button.disabled = !e.target.checked; });
+  form.querySelector('[data-back]').addEventListener('click', openOrders);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!$('#approve-check', modal).checked) return;
+    button.disabled = true; button.textContent = 'Liberando...';
+    try {
+      const client = await approveOrder(o);
+      notify('Pagamento aprovado. O acesso já apareceu na página do cliente.');
+      openDetail(client.uid);
+    } catch (e) {
+      console.error(e);
+      $('#approve-error', modal).textContent = e.userMessage || 'Não foi possível liberar. Confira as regras do Firestore e tente de novo.';
+      button.disabled = false; button.textContent = 'Aprovar e liberar acesso';
+    }
+  });
+}
+
+const randomSuffix = () => { const chars = 'abcdefghjkmnpqrstuvwxyz23456789'; return [...crypto.getRandomValues(new Uint8Array(3))].map(b => chars[b % chars.length]).join(''); };
+async function approveOrder(o) {
+  // Relê o pedido: evita aprovar duas vezes (por exemplo, em duas abas).
+  const fresh = await getDoc(doc(db, 'pedidos', o.id));
+  if (!fresh.exists() || !['aguardando', 'informado'].includes(fresh.data().status)) throw Object.assign(new Error('estado'), { userMessage: 'Este pedido já foi aprovado, recusado ou cancelado.' });
+  const password = randomPassword();
+  const baseSlug = slugify(o.couple).length >= 3 ? slugify(o.couple).slice(0, 34) : `casal-${slugify(o.couple)}`.slice(0, 34);
+  const baseUser = (slugify(o.couple).replace(/-e-/g, '-').slice(0, 30) || 'casal').replace(/^[^a-z0-9]+/, '').padEnd(3, '0');
+  const event = e => ({ date: e?.date || '', time: e?.time || '', venue: e?.venue || '', address: e?.address || '' });
+  let client = null;
+  for (let i = 0; i < 6 && !client; i++) {
+    const extra = i ? `-${randomSuffix()}` : '';
+    try {
+      client = await createClient({
+        couple: o.couple, phone: o.phone, email: o.email, products: o.products, cha: event(o.cha), casamento: event(o.casamento),
+        amount: Number(o.amount), notes: `Compra pelo site · pedido ${orderCode(o.id)}`, origin: 'site', orderId: o.id,
+        slug: `${baseSlug}${extra}`, username: `${baseUser}${extra}`, password,
+      }, 'pago');
+    } catch (e) { if (e.code !== 'slug-in-use' && e.code !== 'auth/email-already-in-use') throw e; }
+  }
+  if (!client) throw Object.assign(new Error('nomes'), { userMessage: 'Não encontrei um link ou usuário livre. Cadastre pelo "Novo cliente".' });
+  try {
+    await setDoc(doc(db, 'pedidos', o.id), { status: 'pago', access: { username: client.username, password, slug: client.slug }, clientUid: client.uid, approvedAt: serverTimestamp() }, { merge: true });
+  } catch (e) {
+    console.error(e);
+    alert(`O acesso foi criado, mas não consegui avisar a página do cliente.\n\nEnvie pelo WhatsApp:\nUsuário: ${client.username}\nSenha: ${password}`);
+  }
+  return client;
+}
+
+async function refuseOrder(id) {
+  const o = orders.find(x => x.id === id);
+  if (!o) return;
+  const reason = prompt('Motivo (aparece para o cliente):', 'Não encontramos o pagamento deste pedido.');
+  if (reason === null) return;
+  try { await setDoc(doc(db, 'pedidos', id), { status: 'recusado', refusedReason: reason.trim().slice(0, 200), refusedAt: serverTimestamp() }, { merge: true }); notify('Pedido recusado.'); }
+  catch (e) { console.error(e); notify('Não foi possível recusar.'); }
 }
 
 /* ---------- Modal helpers ---------- */
@@ -237,8 +363,8 @@ function writeClientDocs(batch, client) {
   batch.set(doc(db, 'sites', client.slug), { slug: client.slug, couple: client.couple, ownerUid: client.uid, active: client.status === 'pago', products: client.products, casamento: client.casamento, cha: client.cha, custom: client.custom || {}, updatedAt: serverTimestamp() });
 }
 
-async function createClient(values) {
-  if ((await getDoc(doc(db, 'sites', values.slug))).exists()) throw Object.assign(new Error('slug'), { userMessage: 'Já existe um cliente com esse link. Escolha outro.' });
+async function createClient(values, status = 'aguardando') {
+  if ((await getDoc(doc(db, 'sites', values.slug))).exists()) throw Object.assign(new Error('slug'), { code: 'slug-in-use', userMessage: 'Já existe um cliente com esse link. Escolha outro.' });
   let uid;
   try {
     const cred = await createUserWithEmailAndPassword(clientAuth, loginToEmail(values.username), values.password);
@@ -248,12 +374,13 @@ async function createClient(values) {
     if (e.code === 'auth/operation-not-allowed') e.userMessage = 'Ative o login por E-mail/Senha no Firebase Authentication.';
     throw e;
   } finally { await signOut(clientAuth).catch(() => {}); }
-  const client = { ...values, uid, status: 'aguardando', createdAt: serverTimestamp(), paidAt: null };
+  const client = { ...values, uid, status, createdAt: serverTimestamp(), paidAt: status === 'pago' ? serverTimestamp() : null };
   const batch = writeBatch(db);
   writeClientDocs(batch, client);
   await batch.commit();
   clients = [{ ...client, createdAt: { toDate: () => new Date() } }, ...clients.filter(c => c.uid !== uid)];
   notify('Cliente cadastrado e acesso criado.');
+  return client;
 }
 
 async function saveClient(client) {
@@ -615,6 +742,8 @@ function openSettings() {
     const next = { pixKey: form.pixKey.value.trim(), pixName: form.pixName.value.trim(), pixCity: form.pixCity.value.trim(), prices: Object.fromEntries(PRODUCT_KEYS.map(k => [k, Number(form[`price-${k}`].value || 0)])) };
     try {
       await setDoc(doc(db, 'settings', 'main'), { ...next, updatedAt: serverTimestamp() });
+      // Preços e Pix que a página de compra mostra (a chave Pix já é pública: vai em toda cobrança).
+      await setDoc(doc(db, 'public', 'loja'), { prices: next.prices, pixKey: next.pixKey, pixName: next.pixName, pixCity: next.pixCity, updatedAt: serverTimestamp() });
       settings = next;
       modal.close();
       notify('Configurações salvas.');
@@ -635,10 +764,11 @@ $('#auth-form').addEventListener('submit', async event => {
 $('#sign-out').addEventListener('click', () => signOut(auth));
 $('#open-settings').addEventListener('click', openSettings);
 $('#open-feedback').addEventListener('click', openFeedback);
+$('#open-orders').addEventListener('click', openOrders);
 $('#open-templates').addEventListener('click', () => openTemplates());
 
 onAuthStateChanged(auth, async user => {
-  stopClients?.(); stopClients = null; stopFeedback?.(); stopFeedback = null;
+  stopClients?.(); stopClients = null; stopFeedback?.(); stopFeedback = null; stopOrders?.(); stopOrders = null;
   if (!user || !isAdmin(user)) {
     $('#app-shell').hidden = true; $('#auth-panel').hidden = false;
     if (user) { $('#auth-error').textContent = 'Esta conta não tem acesso ao painel administrativo.'; await signOut(auth); }
@@ -655,6 +785,11 @@ onAuthStateChanged(auth, async user => {
     updateFeedbackBadge();
     if ($('#admin-modal').open && $('#admin-modal').dataset.view === 'feedback') openFeedback(); // atualiza a lista aberta
   }, error => console.error('Mensagens indisponíveis (publique as regras de firestore.rules):', error));
+  stopOrders = onSnapshot(query(collection(db, 'pedidos'), orderBy('createdAt', 'desc'), limit(200)), snap => {
+    orders = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    updateOrdersBadge();
+    if ($('#admin-modal').open && $('#admin-modal').dataset.view === 'orders') openOrders();
+  }, error => console.error('Pedidos do site indisponíveis (publique as regras de firestore.rules):', error));
   stopClients = onSnapshot(query(collection(db, 'clients'), orderBy('createdAt', 'desc')), snap => {
     clients = snap.docs.map(d => ({ ...d.data(), uid: d.id }));
     render();

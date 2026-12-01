@@ -28,6 +28,7 @@ No painel, abra o cliente → **Fotos e textos**:
 - `admin.html`: painel administrativo. Cadastrar compras, gerar usuário e senha, gerar QR Code Pix, marcar como pago, redefinir senha, cancelar e excluir.
 - `convite.html`, `lista.html`, `site.html`: páginas públicas que os convidados abrem.
 - `organizador.html`: só redireciona para `index.html` (mantido para links antigos).
+- `comprar.html`: loja. O casal compra sozinho e paga por Pix (veja "Loja" abaixo). Aceita `?produto=organizador` para já abrir com um produto marcado.
 
 ## Cerimonialista virtual (organizador)
 
@@ -68,6 +69,36 @@ Os alertas e o checklist ficam em `lib/planner.js` e só usam os dados do planej
 3. **Marcar como pago**: libera os links públicos e os produtos na área do cliente.
 4. **Mensagem de acesso**: copie e envie ao casal (área do cliente, usuário, senha e links).
 
+## Loja: compra pelo site (`comprar.html`)
+
+Funciona sem servidor e sem plano pago do Firebase. É **semiautomática**: o cliente compra e paga sozinho, e você só confere o Pix e aprova.
+
+1. O casal escolhe os produtos e os modelos, informa os dados e recebe um **Pix com o valor exato** (a sua chave, com um identificador do pedido).
+2. Depois de pagar, toca em **Já paguei**. Se `SUPPORT_WHATSAPP` estiver preenchido em `comprar.js`, abre também uma conversa com você.
+3. No painel admin → **Pedidos do site** → aba **Para conferir**, você confere no app do banco se o Pix caiu e toca em **Aprovar e liberar**.
+4. A aprovação cria o acesso (igual ao "Novo cliente", já como pago). **Na mesma hora** a página do cliente mostra o usuário, a senha e os links. Não precisa mandar nada.
+
+Se o pagamento não aparecer, toque em **Recusar**. O motivo aparece para o cliente.
+
+### Proteções contra fraude
+
+- **Ninguém se libera sozinho.** O acesso só é criado quando o administrador aprova. As regras do Firestore impedem o cliente de marcar o próprio pedido como pago, de mudar produtos ou valor depois de criado e de ver pedidos de outras pessoas.
+- **Conferência do dinheiro, não de comprovante.** A tela de aprovação só libera o botão depois de marcar "Conferi no app do banco". Também avisa para não aprovar por comprovante mandado no WhatsApp, que pode ser falsificado.
+- **Valor conferido.** O painel recalcula o valor com os preços atuais e mostra um alerta se o pedido tiver um valor diferente (por exemplo, se alguém mexeu na página).
+- **Só Pix.** Sem cartão, não existe golpe com cartão clonado. Se um Pix for devolvido ou contestado, cancele o pedido do cliente no painel e o acesso é bloqueado.
+- **Cada visitante, um pedido.** O pedido fica ligado a um login anônimo do navegador: cada visitante tem no máximo um pedido aberto. O próprio Firebase limita quantos logins novos um mesmo IP cria por hora, e há um campo invisível contra robôs.
+- **O login anônimo não abre nada além do pedido.** As regras tratam o visitante da loja como "não logado" para o organizador, os sites e as mensagens.
+- **Sem aprovação dupla.** Antes de aprovar, o painel relê o pedido. Se já foi aprovado em outra aba, não cria uma segunda conta.
+- **Página blindada.** Tem Content-Security-Policy e escape de todo texto mostrado. A loja usa uma instância separada do Firebase, que nunca mistura com o login de um cliente no mesmo navegador.
+
+### Configuração (uma vez)
+
+1. **Firebase Console → Authentication → Sign-in method**: ative **Anônimo**. É grátis e é o que identifica cada visitante da loja.
+2. **Firestore → Regras**: cole o conteúdo novo de `firestore.rules` e publique.
+3. No painel admin, abra **Configurações**, confira a chave Pix, o nome, a cidade e os preços, e clique em **Salvar**. Isso publica os preços e o Pix na loja. Enquanto não salvar, a loja mostra "Loja em preparação".
+4. Opcional: em `comprar.js`, preencha `SUPPORT_WHATSAPP` com o seu WhatsApp.
+5. **Teste antes de divulgar**: compre pelo site (pode colocar um produto a R$ 1,00 em Configurações), pague e aprove no painel. Confira se o acesso aparece na página. Depois exclua o cliente de teste e volte o preço ao normal.
+
 ## Como funciona por dentro
 
 Coleções do Firestore:
@@ -81,6 +112,8 @@ Coleções do Firestore:
 - `planners/{uid}`: dados do organizador.
 - `planners/{uid}/anexos`: fotos, PDFs e contratos anexados aos gastos do financeiro (cada arquivo de até 8 MB é guardado em partes de 700 KB).
 - `settings/main`: chave Pix e preços.
+- `public/loja`: preços e dados do Pix mostrados na página de compra (gravado ao salvar as Configurações).
+- `pedidos/{uid}`: pedidos da página de compra. O id é o login anônimo do visitante. Depois de aprovado, guarda o acesso que a página mostra.
 
 Observações:
 

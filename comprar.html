@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f0f3ea" />
+    <meta name="description" content="Compre o convite, a lista de presentes, o site e o organizador do casamento Entre Nós. Pagamento por Pix." />
+    <meta name="referrer" content="strict-origin-when-cross-origin" />
+    <!-- Só carrega código do próprio site, do Firebase e da biblioteca de QR Code. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.gstatic.com https://cdnjs.cloudflare.com; connect-src 'self' https://*.googleapis.com; frame-src https://plancasa-d6785.firebaseapp.com; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; object-src 'none'; base-uri 'self'; form-action 'self'" />
+    <title>Comprar — Entre Nós</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="admin.css" />
+    <link rel="stylesheet" href="comprar.css" />
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" defer></script>
+    <script type="module" src="comprar.js"></script>
+  </head>
+  <body class="shop-page">
+    <header class="shop-top">
+      <a class="brand" href="cliente.html" aria-label="Entre Nós"><svg class="brand-logo" viewBox="0 0 32 32" aria-hidden="true"><circle cx="12" cy="18" r="7.5"/><circle cx="20" cy="18" r="7.5"/><path d="m16 4 2.4 3.2L16 10.4l-2.4-3.2z"/></svg><span class="brand-word">entre nós</span></a>
+      <a class="button button-secondary button-sm" href="cliente.html">Já comprei</a>
+    </header>
+    <main class="shop-main">
+      <ol class="shop-steps" aria-label="Etapas da compra">
+        <li data-step-dot="1" class="is-on"><span>1</span>Produtos</li>
+        <li data-step-dot="2"><span>2</span>Seus dados</li>
+        <li data-step-dot="3"><span>3</span>Pagamento</li>
+      </ol>
+      <div id="shop-content" aria-live="polite"><p class="shop-loading">Carregando...</p></div>
+      <p class="shop-trust"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>Pagamento só por Pix, direto no app do seu banco. Não pedimos dados de cartão nem senha de banco.</p>
+    </main>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
